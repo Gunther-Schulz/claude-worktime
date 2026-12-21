@@ -160,6 +160,22 @@ for label_out in "no-key:$(render "$(json "")")" "empty:$(render "$(json ",\"ses
   esac
 done
 
+# A long name is cut to SESSION_NAME_MAX (default 24) characters, the last
+# one an ellipsis: an auto-named session carries the first prompt as its name
+# and pushed the rest of line 3 off the terminal (seen live 2026-12-21). The
+# name is multibyte on purpose, so a byte cut would show as broken UTF-8.
+LONG="äbcdefghij-klmnopqrst-uvwxyz-0123456789"
+write_config "MODEL SESSION_NAME"
+got="$(render "$(json ",\"session_name\":\"$LONG\"")" | sed 's/\x1b\[[0-9;]*m//g')"
+case "$got" in
+  *"äbcdefghij-klmnopqrst-u…"*) check "long name: cut to 24 with an ellipsis" "0" "0" ;;
+  *) printf '  FAIL %-56s -> %s\n' "long name: cut to 24 with an ellipsis" "$got"; fails=$((fails + 1)) ;;
+esac
+case "$got" in
+  *"$LONG"*) printf '  FAIL %-56s -> %s\n' "long name: full name absent" "$got"; fails=$((fails + 1)) ;;
+  *) check "long name: full name absent" "0" "0" ;;
+esac
+
 if [ "$fails" -eq 0 ]; then
   echo "statusline-session-name: all checks passed"
   exit 0

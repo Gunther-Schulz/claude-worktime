@@ -317,6 +317,18 @@ agent n1 "$(meta lane-done "" general-purpose)" "$(r_text 60)"
 out="$(render "$TP")"; rc=$?
 check "only finished agents: output unchanged" "$BASE" "$out"
 
+# A background agent hands its result back through a SubagentHandback tool
+# call; its log then ends on that tool_use and the tool_result after it, a
+# busy shape, so the finished agent stayed listed as busy and aged into a ⚠
+# ghost for the whole window (seen live 2026-12-21, "agents Look up Claude
+# "mod… ⚠17m" long after the agent had returned).
+r_handback() { printf '{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_h","name":"SubagentHandback","input":{}}]}}\n' "$(iso_ago "$1")"; }
+new_session c12
+agent h1 "$(meta "" "fixture docs lookup" claude-code-guide)" "$(r_thinking 80)" "$(r_handback 70)" "$(r_result 69)"
+out="$(render "$TP")"; rc=$?
+check "handed-back agent: done, not shown" "$BASE" "$out"
+check "handed-back agent: exit status" "0" "$rc"
+
 if [ "$fails" -eq 0 ]; then
   echo "statusline-agents: all checks passed"
   exit 0

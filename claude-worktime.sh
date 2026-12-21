@@ -178,6 +178,9 @@ GROUP_CONTEXT="ctx {context}"
 GROUP_COLD="{cold}"
 GROUP_MODEL="{model}"
 GROUP_SESSION_NAME="{session_name}"
+# {session_name} and {peer_name} are cut to SESSION_NAME_MAX characters (an
+# auto-named session carries its first prompt as its name); 0 keeps them whole.
+SESSION_NAME_MAX=24
 GROUP_EFFORT="{effort}"
 GROUP_PEER="{peer_name}"
 GROUP_AGENTS="agents {agents}"
@@ -942,6 +945,19 @@ _fmt_short() {
     else printf "%dm" "$m"; fi
 }
 # Variable-setting variant: sets _V instead of printing (avoids subshell)
+# _clip_v text max -> _V: text cut to max CHARACTERS, the last an ellipsis.
+# LC_ALL=C is forced for the script (top of file), where ${#…} and ${:0:n}
+# count bytes and would split a multibyte character, so the cut runs under a
+# UTF-8 locale of its own. A max that is not a positive number leaves the
+# text whole.
+_clip_v() {
+    _V="$1"
+    case "$2" in ""|*[!0-9]*|0) return ;; esac
+    local LC_ALL=C.UTF-8
+    [ "${#_V}" -gt "$2" ] && _V="${_V:0:$(( $2 - 1 ))}…"
+    return 0
+}
+
 _fmt_short_v() {
     local s=${1:-0}
     local h=$((s / 3600)) m=$(( (s % 3600) / 60 ))
@@ -1611,7 +1627,7 @@ mode_statusline() {
         # empty string survives jq's `//` untouched) — both render the
         # segment out, never an empty separator or the literal word "null".
         [ "$sess_name" = "_" ] && sess_name=""
-        [ -n "$sess_name" ] && tok_session_name="$sess_name"
+        [ -n "$sess_name" ] && { _clip_v "$sess_name" "${SESSION_NAME_MAX:-24}"; tok_session_name="$_V"; }
         # Strip the context-window suffix (e.g. " (1M context)") from the
         # display name — redundant in the statusline.
         [[ "$mdl" == *" ("*"context)" ]] && mdl="${mdl% (*context)}"
@@ -2651,7 +2667,7 @@ mode_statusline() {
         # "@" marks it as an address (SendMessage handle); added only on a
         # found name so the fail-soft empty stays empty, never a bare @.
         if [ "$_peer_n" -eq 1 ]; then
-            tok_peer_name="@${_peer_names[0]}"
+            _clip_v "${_peer_names[0]}" "${SESSION_NAME_MAX:-24}"; tok_peer_name="@$_V"
         elif [ "$_peer_n" -gt 1 ]; then
             # Ambiguous, so pay for the ancestry walk — and only here, which is
             # what keeps the single-session hot path exactly as cheap as it was.
@@ -2661,7 +2677,7 @@ mode_statusline() {
             while [ -n "$_wp" ] && [ "$_wp" -gt 1 ] && [ "$_hop" -lt 12 ]; do
                 for (( _i = 0; _i < _peer_n; _i++ )); do
                     if [ "${_peer_pids[$_i]}" -eq "$_wp" ]; then
-                        tok_peer_name="@${_peer_names[$_i]}"
+                        _clip_v "${_peer_names[$_i]}" "${SESSION_NAME_MAX:-24}"; tok_peer_name="@$_V"
                         break 2
                     fi
                 done
@@ -2734,7 +2750,12 @@ mode_statusline() {
                     def shape:
                         if .type == "assistant" then
                             [.message.content[]? | .type?] as $t
-                            | if any($t[]; . == "tool_use") then "busy"
+                            | if any($t[]; . == "tool_use") then
+                                  # SubagentHandback is how a background agent
+                                  # returns its result: its last act, so done.
+                                  (if any(.message.content[]? | select(.type? == "tool_use") | .name?;
+                                          . == "SubagentHandback")
+                                   then "done" else "busy" end)
                               elif any($t[]; . == "text") then "idle"
                               else "busy" end
                         elif .type == "user" then
@@ -2758,7 +2779,15 @@ mode_statusline() {
                                 | (if $e != null and $e > (.a[.cur].t // 0)
                                    then .a[.cur].t = $e else . end)
                                 | ($r | shape) as $s
-                                | (if $s != null then .a[.cur].st = $s else . end)
+                                # The tool_result answering a handback is
+                                # the harness closing the call, not new work.
+                                | (if $s == null then .
+                                   elif .a[.cur].st == "done" and $r.type == "user"
+                                        and ($r.message.content | type) == "array"
+                                        and ($r.message.content | length) > 0
+                                        and all($r.message.content[]; .type? == "tool_result")
+                                   then .
+                                   else .a[.cur].st = $s end)
                               end
                         end)
                     | [ .a[] | select(.t != null)
