@@ -262,7 +262,7 @@ A commented-out template with all options is created on install.
 | `{rate_7d_scoped}` | Model-scoped weekly limit (e.g. the Fable bucket on Max plans) |
 | `{rate_7d_scoped_name}` | Name of the scoped model (e.g. `Fable`) |
 | `{rate_7d_scoped_proj}` | Projected scoped usage at week's end |
-| `{context}` | Context window usage (e.g. `77%`) |
+| `{context}` | How full the session is on the way to its automatic compaction, and where that is (e.g. `51% of 367k`; at 100 % it compacts). Adds `(no auto-compact)` or `(no idle compact)` only when Claude Code's settings switch one off; just the percentage where the point is not known |
 | `{cold}` | Most recent cold-cache rewrite as `❄ 397k other (2m)` — size, cause, and (age); cyan when recent, gray after `COLD_FRESH_SECS`; empty until the first. Its own `GROUP_COLD` group so the ` · ` divider is inserted automatically |
 | `{cost_budget}` | Actual cost / inferred 5h budget (e.g. `$19.65/≈$40`) — includes agent costs. The `≈` value is estimated; see below. |
 | `{cost}` | Session cost (e.g. `$1.23`) |

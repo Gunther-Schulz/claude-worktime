@@ -904,6 +904,46 @@ cmd_doctor() {
     return "$rc"
 }
 
+# --- Where this session compacts ---
+# Sets _CTX_LIMIT (tokens at which it is full: it compacts there, or the whole
+# window with auto-compact off; "" = not known) and _CTX_OFF (what is switched
+# off, else ""). Claude Code's used_percentage is of the auto-compact window, or
+# of context_window_size with auto-compact off (docs: statusline, context window
+# fields), and the payload does not name that window. So a window from the
+# settings, or the full one, counts only where it fits the percentage: a running
+# session may still use an older setting, and "auto" names no number.
+# CTX_COMPACT_BUFFER: it compacts this much before the window is full (/context
+# shows 33k; seen at 367-371k of 400k, Claude Code 2.1.354).
+_ctx_limit_v() { # used% tokens window_size model_id
+    _CTX_LIMIT="" _CTX_OFF=""
+    local pct="$1" tok="$2" size="$3" w window="" on idle per top
+    local settings="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+    IFS=$'\t' read -r on idle per top <<< "$(jq -r --arg m "${4%%\[*}" '[
+        (.autoCompactEnabled != false), (.idleCompaction != false),
+        (.modelSettings[$m].autoCompactWindow // "_"), (.autoCompactWindow // "_")
+        ] | join("\t")' "$settings" 2>/dev/null)"
+    if [ "$on" = "false" ]; then _CTX_OFF=" (no auto-compact)"
+    elif [ "$idle" = "false" ]; then _CTX_OFF=" (no idle compact)"
+    fi
+    case "$pct" in ''|*[!0-9]*) return 0 ;; esac
+    case "$tok" in ''|*[!0-9]*) return 0 ;; esac
+    [ "$tok" -gt 0 ] || return 0
+    [ "$on" = "false" ] && per="_" top="_"
+    for w in "$per" "$top" "$size"; do
+        case "$w" in ''|0|*[!0-9]*) continue ;; esac
+        # within one point of the percentage, both sides times w
+        if [ $(( tok * 100 )) -ge $(( (pct - 1) * w )) ] && [ $(( tok * 100 )) -le $(( (pct + 1) * w )) ]; then
+            window="$w"; break
+        fi
+    done
+    # no candidate fits: the percentage itself tells it, to 50k, once it is large enough
+    [ -z "$window" ] && [ "$pct" -ge 15 ] && window=$(( (tok * 100 / pct + 25000) / 50000 * 50000 ))
+    [ -n "$window" ] || return 0
+    [ "$on" = "false" ] || window=$(( window - ${CTX_COMPACT_BUFFER:-33000} ))
+    [ "$window" -gt 0 ] && _CTX_LIMIT="$window"
+    return 0
+}
+
 # --- Read hook stdin JSON ---
 # Uses [ -t 0 ] to skip immediately when invoked without a pipe (the common
 # direct-CLI case). When a pipe is present, `read -t 1` is enough: hook
@@ -1602,11 +1642,12 @@ mode_statusline() {
             (.model.id // "_"),
             (.session_name // "_"),
             (.effort.level // "_"),
-            (.transcript_path // "_")
+            (.transcript_path // "_"),
+            (.context_window.context_window_size // "_")
         ] | join("\t")' <<< "$_STDIN_JSON" 2>/dev/null || true)
 
-        local r5h r5h_reset r7d r7d_reset ctx cache_create cache_read uncached_input output_tokens cum_input cum_output cst mdl mdl_id sess_name eff tp_path
-        IFS=$'\t' read -r r5h r5h_reset r7d r7d_reset ctx cache_create cache_read uncached_input output_tokens cum_input cum_output cst mdl mdl_id sess_name eff tp_path <<< "$stdin_parsed"
+        local r5h r5h_reset r7d r7d_reset ctx cache_create cache_read uncached_input output_tokens cum_input cum_output cst mdl mdl_id sess_name eff tp_path ctx_size
+        IFS=$'\t' read -r r5h r5h_reset r7d r7d_reset ctx cache_create cache_read uncached_input output_tokens cum_input cum_output cst mdl mdl_id sess_name eff tp_path ctx_size <<< "$stdin_parsed"
         # Replace placeholder with empty
         [ "$r5h" = "_" ] && r5h=""
         [ "$r5h_reset" = "_" ] && r5h_reset=""
@@ -1655,7 +1696,13 @@ mode_statusline() {
         # at the cache-write premium.
         if [ -n "$ctx" ]; then
             local ctx_int="${ctx%%.*}"
-            local ctx_color=""
+            local ctx_color="" ctx_of=""
+            _ctx_limit_v "$ctx_int" "$cum_input" "$ctx_size" "$mdl_id"
+            if [ -n "$_CTX_LIMIT" ]; then
+                ctx_int=$(( cum_input * 100 / _CTX_LIMIT ))
+                ctx_of=" of $(( _CTX_LIMIT / 1000 ))k"
+            fi
+            ctx_of="${ctx_of}${_CTX_OFF}"
             # Smooth color ramp: green → yellow → orange → red (8-step ANSI 256)
             # Compressed green range so 50% is clearly yellow, not green
             # 46(green) 118 190 226(yellow) 214(orange) 208 202 196(red)
@@ -1670,7 +1717,7 @@ mode_statusline() {
             fi
             local ctx_str="${ctx_int}%"
             [ -n "$ctx_color" ] && ctx_str="${ctx_color}${ctx_int}%${COLOR_DEFAULT}"
-            tok_context="${ctx_str}"
+            tok_context="${ctx_str}${ctx_of}"
 
             # ❄ shows the SIZE of the most recent cold rewrite this session
             # (4th state field), not a count: 130k re-written at the write
