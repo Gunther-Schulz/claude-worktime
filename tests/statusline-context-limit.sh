@@ -43,4 +43,22 @@ t "auto-compact off"                    '{"autoCompactEnabled":false,"autoCompac
 t "idle compaction off"                 '{"idleCompaction":false,"autoCompactWindow":400000}' 188000 47 "ctx 51% of 367k (no idle compact)"
 t "no settings file"                    none 188000 19 "ctx 19% of 967k"
 t "nothing used yet"                    '{"autoCompactWindow":400000}' 0 0 "ctx 0%"
+
+# The colour goes by size, and by percentage only where auto-compact is off.
+c() { # name settings tokens pct expected-256-color ("" = none)
+  local raw got
+  printf '%s' "$2" > "$CLAUDE_CONFIG_DIR/settings.json"
+  raw="$(printf '{"session_id":"sid-a","cwd":"%s","model":{"id":"claude-x-1","display_name":"X"},"context_window":{"total_input_tokens":%s,"context_window_size":1000000,"used_percentage":%s}}' \
+    "$TMP/demo" "$3" "$4" | "$SCRIPT" --statusline 2>/dev/null | head -1)"
+  got="$(printf '%s' "$raw" | sed -n 's/.*\x1b\[38;5;\([0-9]*\)m[0-9][0-9]*%.*/\1/p')"
+  case "$raw" in *%*) ;; *) got="nothing rendered" ;; esac
+  if [ "$got" = "$5" ]; then printf 'PASS: colour, %s -> %s\n' "$1" "${got:-none}"
+  else printf 'FAIL: colour, %s -> %s (expected %s)\n' "$1" "${got:-none}" "${5:-none}"; fails=$((fails + 1)); fi
+}
+c "small"                               '{"autoCompactWindow":400000}' 188000 47 ""
+c "80% of the way, still green"         '{"autoCompactWindow":400000}' 294000 74 46
+c "just before it compacts"             '{"autoCompactWindow":400000}' 366000 92 118
+c "same size, full window: same colour" '{}' 366000 37 118
+c "huge"                                '{}' 900000 90 196
+c "auto-compact off: by percentage"     '{"autoCompactEnabled":false}' 188000 90 196
 exit "$fails"

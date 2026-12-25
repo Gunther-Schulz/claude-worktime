@@ -255,8 +255,12 @@ COLOR_RATE_CRITICAL="red"
 STREAK_WARNING=5400    # 1.5h — work streak turns yellow
 STREAK_CRITICAL=9000   # 2.5h — work streak turns red
 # Context % color ramp: smooth gradient from green → yellow → orange → red
-# Starts shifting at CTX_RAMP_START%, fully red at CTX_RAMP_END%
+# By size, in thousand tokens: a session that compacts by itself meets no wall,
+# but a big one costs more per message, wherever its limit is set.
 # Below start: default color. Set to "" to disable ramp.
+CTX_RAMP_START_K=200   # start shifting color from green
+CTX_RAMP_END_K=900     # fully red at this size
+# By percentage, where auto-compact is off or the size is not known.
 CTX_RAMP_START=20      # start shifting color from green
 CTX_RAMP_END=90        # fully red at this %
 COLOR_TIMELINE_WORK="green"    # color for present slots
@@ -906,8 +910,8 @@ cmd_doctor() {
 
 # --- Where this session compacts ---
 # Sets _CTX_LIMIT (tokens at which it is full: it compacts there, or the whole
-# window with auto-compact off; "" = not known) and _CTX_OFF (what is switched
-# off, else ""). Claude Code's used_percentage is of the auto-compact window, or
+# window with auto-compact off; "" = not known), _CTX_OFF (what is switched
+# off, else "") and _CTX_WALL (1 = auto-compact is off, the end is a real one). Claude Code's used_percentage is of the auto-compact window, or
 # of context_window_size with auto-compact off (docs: statusline, context window
 # fields), and the payload does not name that window. So a window from the
 # settings, or the full one, counts only where it fits the percentage: a running
@@ -915,14 +919,14 @@ cmd_doctor() {
 # CTX_COMPACT_BUFFER: it compacts this much before the window is full (/context
 # shows 33k; seen at 367-371k of 400k, Claude Code 2.1.354).
 _ctx_limit_v() { # used% tokens window_size model_id
-    _CTX_LIMIT="" _CTX_OFF=""
+    _CTX_LIMIT="" _CTX_OFF="" _CTX_WALL=""
     local pct="$1" tok="$2" size="$3" w window="" on idle per top
     local settings="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
     IFS=$'\t' read -r on idle per top <<< "$(jq -r --arg m "${4%%\[*}" '[
         (.autoCompactEnabled != false), (.idleCompaction != false),
         (.modelSettings[$m].autoCompactWindow // "_"), (.autoCompactWindow // "_")
         ] | join("\t")' "$settings" 2>/dev/null)"
-    if [ "$on" = "false" ]; then _CTX_OFF=" (no auto-compact)"
+    if [ "$on" = "false" ]; then _CTX_OFF=" (no auto-compact)" _CTX_WALL=1
     elif [ "$idle" = "false" ]; then _CTX_OFF=" (no idle compact)"
     fi
     case "$pct" in ''|*[!0-9]*) return 0 ;; esac
@@ -1706,10 +1710,14 @@ mode_statusline() {
             # Smooth color ramp: green → yellow → orange → red (8-step ANSI 256)
             # Compressed green range so 50% is clearly yellow, not green
             # 46(green) 118 190 226(yellow) 214(orange) 208 202 196(red)
-            if [ -n "${CTX_RAMP_START:-}" ] && [ "$ctx_int" -ge "${CTX_RAMP_START}" ]; then
+            local ramp_at="$ctx_int" ramp_from="${CTX_RAMP_START:-}" ramp_to="${CTX_RAMP_END:-90}"
+            if [ -n "$_CTX_LIMIT" ] && [ -z "$_CTX_WALL" ]; then
+                ramp_at=$(( cum_input / 1000 )) ramp_from="${CTX_RAMP_START_K:-}" ramp_to="${CTX_RAMP_END_K:-900}"
+            fi
+            if [ -n "$ramp_from" ] && [ "$ramp_at" -ge "$ramp_from" ]; then
                 local -a _ctx_ramp=(46 118 190 226 214 208 202 196)
-                local ramp_range=$(( ${CTX_RAMP_END:-90} - CTX_RAMP_START ))
-                local ramp_pos=$(( ctx_int - CTX_RAMP_START ))
+                local ramp_range=$(( ramp_to > ramp_from ? ramp_to - ramp_from : 1 ))
+                local ramp_pos=$(( ramp_at - ramp_from ))
                 [ "$ramp_pos" -gt "$ramp_range" ] && ramp_pos=$ramp_range
                 local idx=$(( ramp_pos * 7 / ramp_range ))
                 [ "$idx" -gt 7 ] && idx=7
