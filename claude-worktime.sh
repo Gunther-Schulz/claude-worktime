@@ -2792,6 +2792,10 @@ mode_statusline() {
             done
         fi
     fi
+    # Claude Code gives most sessions one name for both: shown once is enough.
+    if [[ "$all_formats" == *"{session_name}"* ]] && [ "$tok_peer_name" = "@${tok_session_name:-}" ]; then
+        tok_peer_name=""
+    fi
 
     # {agents} — this session's subagents that are working now, each named with
     # how long it has been quiet, then a count of idle teammates:

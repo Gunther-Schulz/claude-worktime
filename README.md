@@ -270,7 +270,7 @@ A commented-out template with all options is created on install.
 | `{cost}` | Session cost (e.g. `$1.23`) |
 | `{model}` | Model name + source when overridden (e.g. `Opus 4.6 (local)`) |
 | `{effort}` | Reasoning effort level (`low` / `medium` / `high` / `xhigh` / `max`). Hidden when the active model doesn't support effort. |
-| `{peer_name}` | This session's own cross-session peer name, rendered with an `@` prefix (e.g. `@my-project-ab`) so it reads as an address — the one other sessions reach it by. Matched from the stdin session id against Claude Code's live-session registry, and resolved by process where one session id has more than one live process; silently empty when that lookup does not resolve. See below |
+| `{peer_name}` | This session's own cross-session peer name, rendered with an `@` prefix (e.g. `@my-project-ab`) so it reads as an address — the one other sessions reach it by. Matched from the stdin session id against Claude Code's live-session registry, and resolved by process where one session id has more than one live process; silently empty when that lookup does not resolve, and left out where `{session_name}` already shows the same name. See below |
 | `{agents}` | This session's subagents that are working now, each with how long it has been quiet — `lane-a 12s, lane-b ⚠14m +2 more, 3 idle`. Idle teammates are counted; finished and interrupted agents are not shown; silently empty when nothing is working or the logs cannot be read. See below |
 
 Empty tokens are automatically removed along with their surrounding separators.

@@ -246,6 +246,20 @@ printf '{"pid":1111,"sessionId":"%s","nameSource":"cwd","peerProtocol":1}' \
 out="$(render "$D7")"; rc=$?
 check "nameSource is not read as the name" "$BASE" "$out"
 
+# ---------------------------------------------------------------------------
+# The same name as {session_name} on the same line is shown once.
+# ---------------------------------------------------------------------------
+both() { # session_name in the payload -> how often "example-project-ab" shows
+  printf '{"session_id":"%s","cwd":"%s","session_name":"%s"}\n' "$SID" "$CWD" "$1" \
+    | CLAUDE_SESSIONS_DIR="$D1" "$SCRIPT" --statusline 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g'
+}
+sess_file "$D1" "$SID" "$NAME"
+write_config "SESSION_NAME PEER"
+check "same name as the session: shown once, without @" "$NAME" "$(both "$NAME")"
+check "another name than the session: both shown" "a title · @$NAME" "$(both "a title")"
+write_config "PEER"
+check "session name not on the line: the address stays" "@$NAME" "$(both "$NAME")"
+
 if [ "$fails" -eq 0 ]; then
   echo "statusline-peer-name: all checks passed"
   exit 0

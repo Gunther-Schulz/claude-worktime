@@ -178,6 +178,7 @@
 # leave the segment out; nothing else on the line moves. Point this elsewhere
 # only if your Claude Code data root is not ~/.claude (the environment
 # variable of the same name works too).
+# Left out where it reads the same as {session_name} on the same statusline.
 #CLAUDE_SESSIONS_DIR="$HOME/.claude/sessions"
 
 # ---------------------------------------------------------------------------
