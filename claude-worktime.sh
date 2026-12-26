@@ -274,6 +274,7 @@ TIMELINE_CHAR_AWAY="·"
 TIMELINE_SLOT=1200  # seconds per timeline block (1200=20min, 1800=30min, 3600=1h)
 COLOR_DEFAULT="dark-gray"
 RATE_7D_PROJ_MIN_DAYS=1
+RATE_5H_SLOWING_POINTS=25  # ↘ when the last 30 min lead this many points lower than the mean
 AUTO_ROTATE=true
 ROTATE_INTERVAL=daily  # daily, weekly, monthly
 GAP_BUCKETS="60,300,600,900,1800"  # seconds: 1m, 5m, 10m, 15m, 30m
@@ -1899,8 +1900,44 @@ mode_statusline() {
                 _V="→${proj}%"
             fi
         }
+        # ↘ in place of →: the last 30 minutes lead at least RATE_5H_SLOWING_POINTS
+        # lower than the mean since the window began, so the figure is probably too
+        # high. No sign for the other way: replayed on 79 windows (2026-12-26), the
+        # mean was too high in 26 of 31 slow half hours, but too low in only 21 of
+        # 50 fast ones, which are mostly bursts.
+        # Samples "time reset used", one a minute, shared by all sessions; an idle
+        # session shows an old, lower figure, so the highest one counts.
+        _slowing_5h() {
+            local used=${1%%.*} reset_at=$2 file="${LOGDIR}/.rate_5h_samples"
+            local t r u keep="" old_line="" old="" last=0 d
+            if [ -f "$file" ]; then
+                while read -r t r u; do
+                    case "${t}${r}${u}" in ''|*[!0-9]*) continue ;; esac
+                    [ -n "$u" ] || continue
+                    d=$(( r - reset_at ))
+                    [ "${d#-}" -lt 600 ] || continue
+                    [ "$u" -gt "$used" ] && used=$u
+                    last=$t
+                    if [ "$t" -le $(( now - 1800 )) ]; then
+                        old=$u; old_line="$t $r $u"$'\n'
+                    else
+                        keep+="$t $r $u"$'\n'
+                    fi
+                done < "$file"
+            fi
+            if [ $(( now - last )) -ge 60 ]; then
+                printf '%s%s%s %s %s\n' "$old_line" "$keep" "$now" "$reset_at" "$used" > "$file" 2>/dev/null || true
+            fi
+            [ -n "$old" ] || return 1
+            local left=$(( reset_at - now ))
+            [ "$left" -gt 0 ] && [ "$left" -lt 16200 ] || return 1
+            local mean=$(( used * 18000 / (18000 - left) ))
+            local recent=$(( used + (used - old) * left / 1800 ))
+            [ $(( mean - recent )) -ge "${RATE_5H_SLOWING_POINTS:-25}" ]
+        }
         if [ -n "$r5h" ] && [ -n "$r5h_reset" ]; then
             _project_rate_v "$r5h" "$r5h_reset" 18000; tok_rate_5h_proj="$_V"
+            _slowing_5h "$r5h" "$r5h_reset" && tok_rate_5h_proj="${tok_rate_5h_proj/→/↘}"
         fi
         # 7d projection: pure bash integer math
         if [ -n "$r7d" ] && [ -n "$r7d_reset" ]; then
@@ -3894,7 +3931,10 @@ Statusline token reference:
   Rate limits (from Claude Code)
     ⧗50%           5h rate limit usage (⧗ = short/hourly window)
     ↻3h21m         time until 5h window resets
-    →51%           projected 5h usage at reset (yellow ≥90%, red ≥100%)
+    →51%           projected 5h usage at reset (yellow ≥90%, red ≥100%), from
+                   the mean since the window began
+    ↘51%           the same, but the last 30 min were much slower: probably
+                   less. → only says "no clear slowdown", never "steady"
     ➐5%            7-day rate limit usage
     ↻Sat           7-day reset weekday
     →12%           projected 7d usage at reset (→… while insufficient data)

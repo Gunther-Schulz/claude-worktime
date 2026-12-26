@@ -319,6 +319,9 @@
 # Minimum days elapsed before showing 7d rate limit projection.
 # Below this threshold, →… is shown instead of a projected value.
 #RATE_7D_PROJ_MIN_DAYS=1  # 1 day (needs a full work/sleep cycle)
+# The 5h projection shows ↘ instead of → when the last 30 minutes lead at
+# least this many points lower than the mean since the window began.
+#RATE_5H_SLOWING_POINTS=25
 
 # ---------------------------------------------------------------------------
 # Gap analysis (--gaps)

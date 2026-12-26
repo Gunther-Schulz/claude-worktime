@@ -113,7 +113,7 @@ Opus 5 (local) · ⧗30% ↻3h21m →51% · ➐ 5% ↻Sat · ctx 77% · ❄ 397k
 | Element | Meaning |
 |---------|---------|
 | `Opus 5 (local)` | Active model + config source (local/project/global/session/default) |
-| `⧗30% ↻3h21m →51%` | 5h rate limit: used, time to reset, projected at reset |
+| `⧗30% ↻3h21m →51%` | 5h rate limit: used, time to reset, projected at reset. `↘51%`: the last 30 minutes were much slower than the mean, so probably less |
 | `➐ 5% ↻Sat` | 7d rate limit: used, reset day |
 | `ctx 77%` | Context window fullness |
 | `❄ 397k other (2m)` | Last cold-cache rewrite — size, cause, and (age); cyan when recent, gray once old. Its own `{cold}` token / `COLD` group, so it sits after `ctx` behind a normal ` · ` divider |
@@ -254,7 +254,7 @@ A commented-out template with all options is created on install.
 |-------|-------------|
 | `{rate_5h}` | 5h rate limit usage (e.g. `30%`); the `⧗` label lives in `GROUP_RATE_5H` |
 | `{rate_5h_reset}` | Time until 5h window resets |
-| `{rate_5h_proj}` | Projected 5h usage at reset (yellow ≥90%, red ≥100%) |
+| `{rate_5h_proj}` | Projected 5h usage at reset (yellow ≥90%, red ≥100%); `↘` instead of `→` after a clear slowdown (`RATE_5H_SLOWING_POINTS`) |
 | `{rate_7d}` | 7-day rate limit usage |
 | `{rate_7d_reset}` | Time until 7d window resets |
 | `{rate_7d_day}` | Reset weekday (e.g. `Sat`) |
