@@ -319,9 +319,9 @@
 # Minimum days elapsed before showing 7d rate limit projection.
 # Below this threshold, →… is shown instead of a projected value.
 #RATE_7D_PROJ_MIN_DAYS=1  # 1 day (needs a full work/sleep cycle)
-# The 5h projection shows ↘ instead of → when the last 30 minutes lead at
-# least this many points lower than the mean since the window began.
-#RATE_5H_SLOWING_POINTS=25
+# The 5h projection shows ↘ or ↗ instead of → when the last 30 minutes lead at
+# least this many points lower or higher than the mean since the window began.
+#RATE_5H_TREND_POINTS=25
 
 # ---------------------------------------------------------------------------
 # Gap analysis (--gaps)
@@ -336,6 +336,12 @@
 # font-dependent — ▪ is a small square, ■ a full one, ▮ a narrow vertical bar.
 #TIMELINE_CHAR_WORK="▪"   # alternatives: ■ █ ▮ ▬
 #TIMELINE_CHAR_AWAY="·"   # alternatives: □ ▫ ░ ▯ ‧
+# Bar heights ▁ to █ by how much of the 5h limit each slot used; half height is
+# the pace that lasts exactly five hours. Colored COLOR_TIMELINE_WORK while you
+# were there, COLOR_TIMELINE_ALONE while Claude worked without you. false = only
+# present or away. Without rate-limit figures the plain glyphs stay.
+#TIMELINE_USAGE=true
+#COLOR_TIMELINE_ALONE="gray"
 
 # ============================= EXAMPLES ====================================
 #

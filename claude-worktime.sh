@@ -265,6 +265,8 @@ CTX_RAMP_START=20      # start shifting color from green
 CTX_RAMP_END=90        # fully red at this %
 COLOR_TIMELINE_WORK="green"    # color for present slots
 COLOR_TIMELINE_BREAK="green"   # color for away slots
+COLOR_TIMELINE_ALONE="gray"    # color for the usage of slots you were away in
+TIMELINE_USAGE=true            # bar height = share of the 5h limit used in the slot
 # Timeline glyphs — single characters, must differ. Use non-ASCII block
 # glyphs: the colorizer substitutes them inside an already-escaped string,
 # so an ASCII glyph could match inside an ANSI sequence.
@@ -274,7 +276,7 @@ TIMELINE_CHAR_AWAY="·"
 TIMELINE_SLOT=1200  # seconds per timeline block (1200=20min, 1800=30min, 3600=1h)
 COLOR_DEFAULT="dark-gray"
 RATE_7D_PROJ_MIN_DAYS=1
-RATE_5H_SLOWING_POINTS=25  # ↘ when the last 30 min lead this many points lower than the mean
+RATE_5H_TREND_POINTS=25  # ↘ or ↗ when the last 30 min lead this many points lower or higher than the mean
 AUTO_ROTATE=true
 ROTATE_INTERVAL=daily  # daily, weekly, monthly
 GAP_BUCKETS="60,300,600,900,1800"  # seconds: 1m, 5m, 10m, 15m, 30m
@@ -546,6 +548,7 @@ _resolve_color_v "$COLOR_RATE_WARNING"; COLOR_RATE_WARNING="$_V"
 _resolve_color_v "$COLOR_RATE_CRITICAL"; COLOR_RATE_CRITICAL="$_V"
 _resolve_color_v "$COLOR_TIMELINE_WORK"; COLOR_TIMELINE_WORK="$_V"
 _resolve_color_v "$COLOR_TIMELINE_BREAK"; COLOR_TIMELINE_BREAK="$_V"
+_resolve_color_v "$COLOR_TIMELINE_ALONE"; COLOR_TIMELINE_ALONE="$_V"
 _resolve_color_v "${COLOR_DEFAULT:-reset}"; COLOR_DEFAULT="$_V"
 
 # Precompute derived config values (once, not per statusline call)
@@ -1531,6 +1534,7 @@ mode_statusline() {
     _fmt_short_v "$today_active"; tok_today="$_V"
     _fmt_short_v "$today_wall"; tok_today_wall="$_V"
     local tok_today_start="" tok_today_now=""
+    local _tl_slot0=$(( ${today_first:-0} / ${TIMELINE_SLOT:-1800} ))  # slot of the first glyph shown
     # Trim leading away-slots from timeline and adjust start time
     if [ -n "$tok_timeline" ]; then
         local trimmed="${tok_timeline#"${tok_timeline%%"$_tl_work"*}"}"
@@ -1543,6 +1547,7 @@ mode_statusline() {
             local slot_secs="${TIMELINE_SLOT:-1800}"
             local adjusted_start=$(( (today_first / slot_secs + trimmed_count) * slot_secs ))
             tok_timeline="$trimmed"
+            _tl_slot0=$(( adjusted_start / slot_secs ))
             tok_today_start=$(date -d "@$adjusted_start" +%H:%M 2>/dev/null || date -r "$adjusted_start" +%H:%M 2>/dev/null)
         else
             [ "${today_first:-0}" -gt 0 ] && tok_today_start=$(date -d "@$today_first" +%H:%M 2>/dev/null || date -r "$today_first" +%H:%M 2>/dev/null)
@@ -1627,6 +1632,15 @@ mode_statusline() {
     # Tokens from Claude Code stdin JSON (rate limits, context, cost, model, effort)
     local tok_rate_5h="" tok_rate_5h_reset="" tok_rate_5h_proj="" tok_rate_7d="" tok_rate_7d_reset="" tok_rate_7d_day="" tok_rate_7d_proj="" tok_context="" tok_cold="" tok_cost_budget="" tok_cost="" tok_model="" tok_session_name="" tok_effort=""
     local tok_rate_7d_scoped="" tok_rate_7d_scoped_name="" tok_rate_7d_scoped_proj=""
+    local -a _rise_t=() _rise_r=() _rise_u=()
+    if [ -f "${LOGDIR}/.rate_5h_rises" ]; then
+        local _rt _rr _ru
+        while read -r _rt _rr _ru; do
+            [ -n "$_ru" ] || continue
+            case "${_rt}${_rr}${_ru}" in *[!0-9]*) continue ;; esac
+            _rise_t+=("$_rt"); _rise_r+=("$_rr"); _rise_u+=("$_ru")
+        done < "${LOGDIR}/.rate_5h_rises"
+    fi
     if [ -n "${_STDIN_JSON:-}" ]; then
         # Single jq call to extract all fields
         local stdin_parsed
@@ -1900,44 +1914,44 @@ mode_statusline() {
                 _V="→${proj}%"
             fi
         }
-        # ↘ in place of →: the last 30 minutes lead at least RATE_5H_SLOWING_POINTS
-        # lower than the mean since the window began, so the figure is probably too
-        # high. No sign for the other way: replayed on 79 windows (2026-12-26), the
-        # mean was too high in 26 of 31 slow half hours, but too low in only 21 of
-        # 50 fast ones, which are mostly bursts.
-        # Samples "time reset used", one a minute, shared by all sessions; an idle
-        # session shows an old, lower figure, so the highest one counts.
-        _slowing_5h() {
-            local used=${1%%.*} reset_at=$2 file="${LOGDIR}/.rate_5h_samples"
-            local t r u keep="" old_line="" old="" last=0 d
-            if [ -f "$file" ]; then
-                while read -r t r u; do
-                    case "${t}${r}${u}" in ''|*[!0-9]*) continue ;; esac
-                    [ -n "$u" ] || continue
-                    d=$(( r - reset_at ))
-                    [ "${d#-}" -lt 600 ] || continue
-                    [ "$u" -gt "$used" ] && used=$u
-                    last=$t
-                    if [ "$t" -le $(( now - 1800 )) ]; then
-                        old=$u; old_line="$t $r $u"$'\n'
-                    else
-                        keep+="$t $r $u"$'\n'
-                    fi
-                done < "$file"
-            fi
-            if [ $(( now - last )) -ge 60 ]; then
-                printf '%s%s%s %s %s\n' "$old_line" "$keep" "$now" "$reset_at" "$used" > "$file" 2>/dev/null || true
-            fi
-            [ -n "$old" ] || return 1
+        # Sets _V to the arrow in front of the 5h projection. ↘ or ↗ when the last 30
+        # minutes lead RATE_5H_TREND_POINTS lower or higher than the mean since the
+        # window began. Replayed on 79 windows (2026-12-26): at ↘ the mean was too
+        # high in 26 of 31 moments. ↗ is mostly a burst (the mean too low in 21 of
+        # 50), but with a mean below 100% the limit was still reached in 4 of 34,
+        # against 2 of 288 without an arrow.
+        # Every rise of the figure is one line "time reset used", from whichever
+        # session sees it first; an idle session shows an old, lower figure and
+        # adds nothing. The day timeline takes its heights from the same lines.
+        _trend_5h_v() {
+            local used=${1%%.*} reset_at=$2 file="${LOGDIR}/.rate_5h_rises"
+            local i d old="" top=-1
+            _V="→"
+            for (( i = 0; i < ${#_rise_t[@]}; i++ )); do
+                d=$(( _rise_r[i] - reset_at ))
+                [ "${d#-}" -lt 600 ] || continue
+                [ "${_rise_u[i]}" -gt "$top" ] && top=${_rise_u[i]}
+                [ "${_rise_t[i]}" -le $(( now - 1800 )) ] && old=$top
+            done
             local left=$(( reset_at - now ))
-            [ "$left" -gt 0 ] && [ "$left" -lt 16200 ] || return 1
-            local mean=$(( used * 18000 / (18000 - left) ))
-            local recent=$(( used + (used - old) * left / 1800 ))
-            [ $(( mean - recent )) -ge "${RATE_5H_SLOWING_POINTS:-25}" ]
+            [ "$left" -gt 0 ] || return 0
+            if [ "$used" -gt "$top" ]; then
+                if [ "${#_rise_t[@]}" -gt 1500 ]; then
+                    for (( i = 750; i < ${#_rise_t[@]}; i++ )); do printf '%s %s %s\n' "${_rise_t[i]}" "${_rise_r[i]}" "${_rise_u[i]}"; done > "$file" 2>/dev/null || true
+                fi
+                printf '%s %s %s\n' "$now" "$reset_at" "$used" >> "$file" 2>/dev/null || true
+                _rise_t+=("$now"); _rise_r+=("$reset_at"); _rise_u+=("$used")
+            else
+                used=$top
+            fi
+            [ -n "$old" ] && [ "$left" -lt 16200 ] || return 0
+            d=$(( used + (used - old) * left / 1800 - used * 18000 / (18000 - left) ))
+            if [ "$d" -le "-${RATE_5H_TREND_POINTS:-25}" ]; then _V="↘"
+            elif [ "$d" -ge "${RATE_5H_TREND_POINTS:-25}" ]; then _V="↗"; fi
         }
         if [ -n "$r5h" ] && [ -n "$r5h_reset" ]; then
             _project_rate_v "$r5h" "$r5h_reset" 18000; tok_rate_5h_proj="$_V"
-            _slowing_5h "$r5h" "$r5h_reset" && tok_rate_5h_proj="${tok_rate_5h_proj/→/↘}"
+            _trend_5h_v "$r5h" "$r5h_reset"; tok_rate_5h_proj="${tok_rate_5h_proj/→/$_V}"
         fi
         # 7d projection: pure bash integer math
         if [ -n "$r7d" ] && [ -n "$r7d_reset" ]; then
@@ -3029,9 +3043,45 @@ mode_statusline() {
     # Colorize timeline blocks if colors are configured
     # Colorize timeline blocks using actual ANSI escape bytes
     if [ -n "${tok_timeline:-}" ]; then
+        # Usage per slot, from the rises: half height is the pace that lasts exactly
+        # five hours. Slots before the first rise on file keep the plain glyphs.
+        if [ "${TIMELINE_USAGE:-true}" = true ] && [ "${#_rise_t[@]}" -gt 1 ]; then
+            local _slot="${TIMELINE_SLOT:-1800}" _i _s _d _len _lvl _rest="$tok_timeline" _bars=""
+            local -a _use=() _heights=( '' ▁ ▂ ▃ ▄ ▅ ▆ ▇ █ )
+            for (( _i = 1; _i < ${#_rise_t[@]}; _i++ )); do
+                _s=$(( _rise_t[_i] / _slot - _tl_slot0 ))
+                _d=$(( _rise_r[_i] - _rise_r[_i-1] ))
+                if [ "${_d#-}" -lt 600 ]; then _d=$(( _rise_u[_i] - _rise_u[_i-1] )); else _d=${_rise_u[_i]}; fi
+                [ "$_s" -ge 0 ] && [ "$_d" -gt 0 ] && _use[_s]=$(( ${_use[_s]:-0} + _d ))
+            done
+            _s=0
+            while [ -n "$_rest" ]; do
+                local _here=true _glyph="$_tl_work" _col="$COLOR_TIMELINE_WORK"
+                case "$_rest" in
+                    "$_tl_work"*) _rest="${_rest#"$_tl_work"}" ;;
+                    "$_tl_away"*) _rest="${_rest#"$_tl_away"}"; _here=false; _glyph="$_tl_away"; _col="$COLOR_TIMELINE_BREAK" ;;
+                    *) break ;;
+                esac
+                if [ $(( (_tl_slot0 + _s + 1) * _slot )) -gt "${_rise_t[0]}" ]; then
+                    _len=$(( now - (_tl_slot0 + _s) * _slot ))
+                    [ "$_len" -gt "$_slot" ] && _len=$_slot
+                    _lvl=$(( (${_use[_s]:-0} * 1440 / _len + 1) / 2 ))
+                    [ "$_lvl" -gt 8 ] && _lvl=8
+                    [ "$_lvl" -lt 1 ] && { $_here || [ "${_use[_s]:-0}" -gt 0 ]; } && _lvl=1
+                    if [ "$_lvl" -gt 0 ]; then
+                        _glyph="${_heights[_lvl]}"
+                        $_here || _col="$COLOR_TIMELINE_ALONE"
+                    fi
+                fi
+                if [ -n "$_col" ]; then _bars="${_bars}${_col}${_glyph}${COLOR_DEFAULT}"; else _bars="${_bars}${_glyph}"; fi
+                _s=$(( _s + 1 ))
+            done
+            tok_timeline="$_bars"
+        else
         # Colorize timeline: work glyph = present, away glyph = break
         [ -n "$COLOR_TIMELINE_WORK" ] && tok_timeline="${tok_timeline//"$_tl_work"/${COLOR_TIMELINE_WORK}${_tl_work}${COLOR_DEFAULT}}"
         [ -n "$COLOR_TIMELINE_BREAK" ] && tok_timeline="${tok_timeline//"$_tl_away"/${COLOR_TIMELINE_BREAK}${_tl_away}${COLOR_DEFAULT}}"
+        fi
     fi
 
     # Token arrays (constant per statusline refresh, shared by all groups)
@@ -3916,7 +3966,7 @@ Statusline token reference:
     total 8h30m    all-time total for this project
     🤖 total       all-time Claude work for this project
     👤 total       all-time your work for this project
-    08:22 ▪▪··▪▪ 17:30  day timeline (▪=present ·=away) between today's
+    08:22 ▄▂··█▅ 17:30  day timeline (height = 5h limit used, gray = without you, ·=away) between today's
                    first event and the {today_now} render stamp
     17:30          clock time at the last statusline render — the staleness
                    anchor. The statusline only re-renders on activity, so an
@@ -3933,8 +3983,8 @@ Statusline token reference:
     ↻3h21m         time until 5h window resets
     →51%           projected 5h usage at reset (yellow ≥90%, red ≥100%), from
                    the mean since the window began
-    ↘51%           the same, but the last 30 min were much slower: probably
-                   less. → only says "no clear slowdown", never "steady"
+    ↘51%  ↗51%     the same, but the last 30 min were much slower (probably
+                   less) or much faster (mostly a burst; keep an eye on it)
     ➐5%            7-day rate limit usage
     ↻Sat           7-day reset weekday
     →12%           projected 7d usage at reset (→… while insufficient data)

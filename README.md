@@ -103,6 +103,8 @@ STATUSLINE_3="MODEL RATE_5H CONTEXT COLD NOW"
 
 Resolution is `%H:%M`, enough for "is this session stale" but not for "did that bust just happen".
 
+With rate-limit figures the height of each bar (`▁` to `█`) is the share of the 5h limit used in that slot: half height is the pace that lasts exactly five hours. Green while you were there, gray (`COLOR_TIMELINE_ALONE`) while Claude worked without you, `·` for neither. `TIMELINE_USAGE=false` brings back the plain present/away bar.
+
 The bar itself is one character per time slot (`TIMELINE_SLOT`, default: 1200 seconds / 20 minutes). Set to `1800` for 30-minute, `3600` for hourly, or `900` for 15-minute resolution. The glyphs are `TIMELINE_CHAR_WORK` / `TIMELINE_CHAR_AWAY` — how heavy the bar reads depends on the terminal font, so `▪ ■ █ ▮ ▬` are all worth a try — and they take their color from `COLOR_TIMELINE_WORK` / `COLOR_TIMELINE_BREAK` (both `green` by default, so the bar reads as one shape; set them apart to separate work from away).
 
 **Line 3 — Model & limits**:
@@ -113,7 +115,7 @@ Opus 5 (local) · ⧗30% ↻3h21m →51% · ➐ 5% ↻Sat · ctx 77% · ❄ 397k
 | Element | Meaning |
 |---------|---------|
 | `Opus 5 (local)` | Active model + config source (local/project/global/session/default) |
-| `⧗30% ↻3h21m →51%` | 5h rate limit: used, time to reset, projected at reset. `↘51%`: the last 30 minutes were much slower than the mean, so probably less |
+| `⧗30% ↻3h21m →51%` | 5h rate limit: used, time to reset, projected at reset. `↘`: the last 30 minutes were much slower than the mean, so probably less; `↗`: much faster, mostly a burst |
 | `➐ 5% ↻Sat` | 7d rate limit: used, reset day |
 | `ctx 77%` | Context window fullness |
 | `❄ 397k other (2m)` | Last cold-cache rewrite — size, cause, and (age); cyan when recent, gray once old. Its own `{cold}` token / `COLD` group, so it sits after `ctx` behind a normal ` · ` divider |
@@ -254,7 +256,7 @@ A commented-out template with all options is created on install.
 |-------|-------------|
 | `{rate_5h}` | 5h rate limit usage (e.g. `30%`); the `⧗` label lives in `GROUP_RATE_5H` |
 | `{rate_5h_reset}` | Time until 5h window resets |
-| `{rate_5h_proj}` | Projected 5h usage at reset (yellow ≥90%, red ≥100%); `↘` instead of `→` after a clear slowdown (`RATE_5H_SLOWING_POINTS`) |
+| `{rate_5h_proj}` | Projected 5h usage at reset (yellow ≥90%, red ≥100%); `↘` or `↗` instead of `→` when the last 30 minutes were much slower or faster (`RATE_5H_TREND_POINTS`) |
 | `{rate_7d}` | 7-day rate limit usage |
 | `{rate_7d_reset}` | Time until 7d window resets |
 | `{rate_7d_day}` | Reset weekday (e.g. `Sat`) |
