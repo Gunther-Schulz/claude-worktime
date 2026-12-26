@@ -158,6 +158,7 @@ Filters (`--today`, `--week`, `--since`, `--filter`, `--branch`, `--session`) co
 
 - **Claude** — attended Claude work time
 - **You** — your active time (reading, thinking, typing)
+  Messages nobody typed (timers, other sessions, agents reporting back) do not count as you being there; the wait before one counts only if you write within the threshold.
 - **Active** — Claude + You (total productive time)
 - **Away** — prompt-to-prompt spans exceeding threshold (you weren't at your desk)
 - **Breaks** — idle gaps outside away spans (you were in the CLI but inactive)
@@ -265,6 +266,7 @@ A commented-out template with all options is created on install.
 | `{rate_7d_scoped_name}` | Name of the scoped model (e.g. `Fable`) |
 | `{rate_7d_scoped_proj}` | Projected scoped usage at week's end |
 | `{context}` | How full the session is on the way to its automatic compaction, and where that is (e.g. `51% of 367k`; at 100 % it compacts). Adds `(no auto-compact)` or `(no idle compact)` only when Claude Code's settings switch one off; just the percentage where the point is not known |
+| `{compacted}` | How long ago this session was last compacted (`17m`, `1h3m`); empty until the first |
 | `{cold}` | Most recent cold-cache rewrite as `❄ 397k other (2m)` — size, cause, and (age); cyan when recent, gray after `COLD_FRESH_SECS`; empty until the first. Its own `GROUP_COLD` group so the ` · ` divider is inserted automatically |
 | `{cost_budget}` | Actual cost / inferred 5h budget (e.g. `$19.65/≈$40`) — includes agent costs. The `≈` value is estimated; see below. |
 | `{cost}` | Session cost (e.g. `$1.23`) |
@@ -280,7 +282,9 @@ Empty tokens are automatically removed along with their surrounding separators.
 | Option | Default | Effect |
 |--------|---------|--------|
 | `HOME_ORG` | `""` | Drops a leading `org/` from the label, for the one org segment that is redundant on your machine (typically your code-host user directory). `HOME_ORG="my-org"` turns `my-org/my-project` into `my-project`. |
-| `PROJECT_GIT_ANCHOR` | `false` | Anchors the label to the git repo root, so a subdirectory or a linked worktree shows the repo instead of the directory you happen to be in. |
+| `PROJECT_GIT_ANCHOR` | `false` | Anchors the label to the git repo root, so a subdirectory or a linked worktree shows the repo instead of the directory you happen to be in. The line stays on the repo the session was started in when Claude moves to another one; a session started outside any repo follows the current directory. |
+| `SCOPED_HIDE_ZERO` | `false` | Hides the model-scoped weekly limit while nothing of it is used. |
+| `COLD_HIDE_CAUSES` | (empty) | Causes, separated by spaces, whose rewrite is not shown as `❄`, for example `compact auto-compact`. `--cold` still lists them. |
 
 **`PROJECT_GIT_ANCHOR` and worktrees.** Agent worktrees are when you meet this option. Since 2026-08-07 the anchor resolves through `git rev-parse --git-common-dir`, which is shared by every worktree of a repo; it previously used `--show-toplevel`, which is worktree-scoped and therefore returned the worktree's own root — the exact thing the option exists to escape. Concretely, for a worktree at `<repo>/.claude/worktrees/agent-1a2b`:
 
@@ -366,6 +370,7 @@ GROUP_RATE_5H="⧗{rate_5h} ↻{rate_5h_reset} {rate_5h_proj}"
 GROUP_RATE_7D="➐ {rate_7d} ↻{rate_7d_day} {rate_7d_proj}"
 GROUP_RATE_SCOPED="{rate_7d_scoped_name} {rate_7d_scoped} {rate_7d_scoped_proj}"
 GROUP_CONTEXT="ctx {context}"
+GROUP_COMPACTED="compacted {compacted} ago"
 GROUP_COLD="{cold}"
 GROUP_MODEL="{model}"
 GROUP_EFFORT="{effort}"
@@ -375,7 +380,7 @@ GROUP_AGENTS="agents {agents}"
 # Lines (space-separated group names)
 STATUSLINE_1="PROJECT TODAY TOTAL"
 STATUSLINE_2="TIMELINE BREAKS AGENTS"
-STATUSLINE_3="MODEL RATE_5H RATE_7D RATE_SCOPED CONTEXT COLD PEER"
+STATUSLINE_3="MODEL RATE_5H RATE_7D RATE_SCOPED CONTEXT COMPACTED COLD PEER"
 GROUP_DIVIDER=" · "
 ```
 
@@ -400,9 +405,10 @@ STATUSLINE_2=""
 ```bash
 GROUP_RATE_7D_COLOR="dark-gray"
 GROUP_CONTEXT_COLOR="dark-gray"
+GROUP_COMPACTED_COLOR="dark-gray"
 ```
 
-Five ship muted by default — `GROUP_RATE_7D_COLOR`, `GROUP_RATE_SCOPED_COLOR`, `GROUP_CONTEXT_COLOR`, `GROUP_BUDGET_COLOR` and `GROUP_PEER_COLOR`, all `dark-gray` — and one ships as `none`: `GROUP_COLD_COLOR`. `none` means *do not wrap this group at all* — the `❄` token colors itself (cyan fresh, gray stale), and a group wrapper would repaint over that. Use `none` for any group whose template emits its own ANSI codes.
+Six ship muted by default — `GROUP_RATE_7D_COLOR`, `GROUP_RATE_SCOPED_COLOR`, `GROUP_CONTEXT_COLOR`, `GROUP_COMPACTED_COLOR`, `GROUP_BUDGET_COLOR` and `GROUP_PEER_COLOR`, all `dark-gray` — and one ships as `none`: `GROUP_COLD_COLOR`. `none` means *do not wrap this group at all* — the `❄` token colors itself (cyan fresh, gray stale), and a group wrapper would repaint over that. Use `none` for any group whose template emits its own ANSI codes.
 
 ### Colors
 

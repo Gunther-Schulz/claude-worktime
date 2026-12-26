@@ -175,12 +175,20 @@ GROUP_RATE_5H="${_CW_GLYPH_5H}{rate_5h} ↻{rate_5h_reset} {rate_5h_proj}"
 GROUP_RATE_7D="${_CW_GLYPH_7D}{rate_7d} ↻{rate_7d_day} {rate_7d_proj}"
 GROUP_RATE_SCOPED="{rate_7d_scoped_name} {rate_7d_scoped} {rate_7d_scoped_proj}"
 GROUP_CONTEXT="ctx {context}"
+GROUP_COMPACTED="compacted {compacted} ago"
 GROUP_COLD="{cold}"
 GROUP_MODEL="{model}"
 GROUP_SESSION_NAME="{session_name}"
 # {session_name} and {peer_name} are cut to SESSION_NAME_MAX characters (an
 # auto-named session carries its first prompt as its name); 0 keeps them whole.
 SESSION_NAME_MAX=24
+# Two ways to keep the line to what is unusual. SCOPED_HIDE_ZERO hides the
+# model-scoped weekly limit while nothing of it is used. COLD_HIDE_CAUSES is a
+# space-separated list of causes whose rewrite is not shown as ❄ (for example
+# "compact auto-compact", which are planned and have {compacted}); --cold
+# still lists them.
+SCOPED_HIDE_ZERO=false
+COLD_HIDE_CAUSES=""
 GROUP_EFFORT="{effort}"
 GROUP_PEER="{peer_name}"
 GROUP_AGENTS="agents {agents}"
@@ -208,6 +216,7 @@ GROUP_TOKENS=""
 GROUP_RATE_7D_COLOR="dark-gray"
 GROUP_RATE_SCOPED_COLOR="dark-gray"
 GROUP_CONTEXT_COLOR="dark-gray"
+GROUP_COMPACTED_COLOR="dark-gray"
 GROUP_BUDGET_COLOR="dark-gray"
 GROUP_PEER_COLOR="dark-gray"
 # ❄ self-colours (cyan fresh / gray stale) — "none" stops the group wrapper
@@ -222,7 +231,7 @@ STATUSLINE_1="PROJECT TODAY TOTAL"
 # ATTENTION alone in a STATUSLINE_N — an all-empty line is not rendered at all,
 # so that line simply appears when someone is waiting and is absent otherwise.
 STATUSLINE_2="ATTENTION TIMELINE BREAKS AGENTS"
-STATUSLINE_3="MODEL SESSION_NAME RATE_5H RATE_7D RATE_SCOPED CONTEXT COLD PEER"
+STATUSLINE_3="MODEL SESSION_NAME RATE_5H RATE_7D RATE_SCOPED CONTEXT COMPACTED COLD PEER"
 # LINE4_CMD: a fourth statusline line rendered from YOUR OWN command's stdout
 # instead of a built-in token — an extension point rather than a domain
 # feature. Empty (unset) by default: no fourth line, output unchanged.
@@ -337,7 +346,22 @@ LOGFILE="${LOGDIR}/activity.jsonl"
 JQ_PREDICATES='def is_user_turn($a; $i):
   ($a[$i-1].e == "response" or $a[$i-1].e == "start");
 def is_idle($a; $i; $pause):
-  is_user_turn($a; $i) and ($a[$i].t - $a[$i-1].t) > $pause;'
+  is_user_turn($a; $i) and (($a[$i].t - $a[$i-1].t) > $pause or $a[$i].alone == true);
+# An "auto" event is a message nobody typed: a timer, another session, an agent
+# reporting back. The wait before it is yours only when you write within $pause
+# of its start; otherwise it is marked `alone`, which is_idle reads. Input:
+# sorted events. A log without "auto" events passes through untouched.
+def mark_alone($pause):
+  if any(.[]; .e == "auto") | not then .
+  else . as $a
+    | reduce range(($a|length) - 1; 0; -1) as $i ({next: null, alone: {}};
+        if $a[$i].e == "prompt" then .next = $a[$i].t
+        elif $a[$i].e == "auto" and (.next == null or (.next - $a[$i-1].t) > $pause)
+        then .alone[$i|tostring] = true
+        else . end)
+    | .alone as $m
+    | [range(0; $a|length) as $i | if $m[$i|tostring] then $a[$i] + {alone: true} else $a[$i] end]
+  end;'
 
 # --- Presence: away span computation (line 2) ---
 # Prompt-to-prompt gaps with capped Claude credit.
@@ -385,14 +409,14 @@ JQ_AWAY='def away_spans($pause; $credit):
 # Long Claude turns count as productive — uses is_idle, not away_spans.
 JQ_CALC="${JQ_PREDICATES}${JQ_AWAY}"'
 def calc_active($pause):
-  . as $a | reduce range(1; $a|length) as $i (0;
+  mark_alone($pause) as $a | reduce range(1; $a|length) as $i (0;
     ($a[$i].t - $a[$i-1].t) as $gap
     | if $gap <= 0 then .
       elif is_idle($a; $i; $pause) then .
       else . + $gap
       end);
 def calc_split($pause):
-  . as $a | reduce range(1; $a|length) as $i (
+  mark_alone($pause) as $a | reduce range(1; $a|length) as $i (
     {claude: 0, user: 0};
     ($a[$i].t - $a[$i-1].t) as $gap
     | if $gap <= 0 then .
@@ -446,7 +470,7 @@ def in_project($root; $fold):
 # Returns {claude, user, active} for $root in one pass — active is the sum, so
 # this replaces a calc_active and a calc_split walk with a single traversal.
 def active_in($pause; $root; $fold):
-  . as $a | reduce range(1; $a|length) as $i (
+  mark_alone($pause) as $a | reduce range(1; $a|length) as $i (
     {claude: 0, user: 0};
     ($a[$i].t - $a[$i-1].t) as $gap
     | if $gap <= 0 then .
@@ -470,7 +494,7 @@ def active_in($pause; $root; $fold):
 # record REPLACES the events it summarises, so a reader cannot repair a value
 # that was mis-computed at write time.
 def split_by_project($pause):
-  . as $a | reduce range(1; $a|length) as $i (
+  mark_alone($pause) as $a | reduce range(1; $a|length) as $i (
     (reduce $a[] as $e ({}; .[$e.p] = {claude: 0, user: 0}));
     ($a[$i-1].p) as $proj
     | ($a[$i].t - $a[$i-1].t) as $gap
@@ -491,7 +515,7 @@ def active_by_project($pause):
 JQ_BREAKDOWN="${JQ_PREDICATES}${JQ_AWAY}"'
 def calc_breakdown($pause; $credit):
   away_spans($pause; $credit) as $away
-  | . as $a | reduce range(1; $a|length) as $i (
+  | mark_alone($pause) as $a | reduce range(1; $a|length) as $i (
     {claude: 0, user: 0, away: 0, away_count: 0, away_claude: 0, away_idle: 0, breaks: 0, break_count: 0, downtime: 0, downtime_count: 0};
     ($a[$i].t - $a[$i-1].t) as $gap
     | if $gap <= 0 then .
@@ -961,6 +985,7 @@ _ctx_limit_v() { # used% tokens window_size model_id
 _read_hook_stdin() {
     HOOK_SESSION_ID=""
     HOOK_CWD=""
+    HOOK_PROJECT_DIR=""
     HOOK_TRANSCRIPT=""
     _STDIN_JSON=""
     [ -t 0 ] && return
@@ -973,6 +998,10 @@ _read_hook_stdin() {
         tmp="${_STDIN_JSON#*\"cwd\":\"}"
         HOOK_CWD="${tmp%%\"*}"
         [ "$HOOK_CWD" = "$_STDIN_JSON" ] && HOOK_CWD=""
+        # Statusline input only: the folder the session was STARTED in.
+        tmp="${_STDIN_JSON#*\"project_dir\":\"}"
+        HOOK_PROJECT_DIR="${tmp%%\"*}"
+        [ "$HOOK_PROJECT_DIR" = "$_STDIN_JSON" ] && HOOK_PROJECT_DIR=""
         tmp="${_STDIN_JSON#*\"transcript_path\":\"}"
         HOOK_TRANSCRIPT="${tmp%%\"*}"
         [ "$HOOK_TRANSCRIPT" = "$_STDIN_JSON" ] && HOOK_TRANSCRIPT=""
@@ -1300,6 +1329,38 @@ _cold_guard() {
 }
 
 # ============================================================
+# Who sent this prompt? Sets _V to "prompt" (a person) or "auto".
+# ============================================================
+# UserPromptSubmit also runs for timers, messages from other sessions and
+# agents reporting back, and its input does not say which. The transcript does,
+# but only AFTER the hook: measured 2026-12-26 on 2.1.354, the record of the
+# prompt is not there yet while the hook runs. So the caller waits in the
+# background and reads what was written behind $2 (the file size at the hook).
+# The first of these decides:
+#   "promptSource":"system"                a timer, a session, an agent
+#   "promptSource":"typed" (or "queued")   a person
+#   a queued_command attachment            a message during a turn, by its origin
+# Escaped quotes inside message text (\") never match. Nothing found in time,
+# as for a typed slash command, means a person: what was assumed before.
+_prompt_sender_v() { # transcript, offset
+    local tries="${PROMPT_SENDER_TRIES:-20}" hit
+    _V="prompt"
+    [ -f "$1" ] || return 0
+    while [ "$tries" -gt 0 ]; do
+        hit=$(tail -c "+$(( $2 + 1 ))" "$1" 2>/dev/null \
+            | grep -E '"promptSource":"|"type":"queued_command"' | head -n 1)
+        case "$hit" in
+            "") ;;
+            *'"promptSource":"system"'*) _V="auto"; return 0 ;;
+            *'"promptSource":"'*) return 0 ;;
+            *'"origin":{"kind":"human"'*) return 0 ;;
+            *) _V="auto"; return 0 ;;
+        esac
+        sleep 0.5; tries=$(( tries - 1 ))
+    done
+}
+
+# ============================================================
 # Subcommand: log — append a JSONL entry (called by hooks)
 # ============================================================
 cmd_log() {
@@ -1333,15 +1394,25 @@ cmd_log() {
     local jp="${path//\\/\\\\}"; jp="${jp//\"/\\\"}"
     local jb="${branch//\\/\\\\}"; jb="${jb//\"/\\\"}"
     local js="${session_id//\\/\\\\}"; js="${js//\"/\\\"}"
-    # flock: serialize log writes with rotation to prevent lost entries
-    (
-        flock -w 2 9 2>/dev/null || true  # best-effort lock — don't block hooks
-        if [ -n "$branch" ]; then
-            printf '{"t":%d,"p":"%s","b":"%s","s":"%s","e":"%s"}\n' "$ts" "$jp" "$jb" "$js" "$event" >> "$LOGFILE"
-        else
-            printf '{"t":%d,"p":"%s","s":"%s","e":"%s"}\n' "$ts" "$jp" "$js" "$event" >> "$LOGFILE"
-        fi
-    ) 9>"${LOGFILE}.lock"
+    _write_event() {
+        # flock: serialize log writes with rotation to prevent lost entries
+        (
+            flock -w 2 9 2>/dev/null || true  # best-effort lock — don't block hooks
+            if [ -n "$branch" ]; then
+                printf '{"t":%d,"p":"%s","b":"%s","s":"%s","e":"%s"}\n' "$ts" "$jp" "$jb" "$js" "$event" >> "$LOGFILE"
+            else
+                printf '{"t":%d,"p":"%s","s":"%s","e":"%s"}\n' "$ts" "$jp" "$js" "$event" >> "$LOGFILE"
+            fi
+        ) 9>"${LOGFILE}.lock"
+    }
+    if [ "$event" = "prompt" ] && [ -f "${HOOK_TRANSCRIPT:-}" ]; then
+        # Written by a child once the sender is known; readers sort by .t, so a
+        # line that lands a moment late changes nothing.
+        local _size; _size=$(wc -c < "$HOOK_TRANSCRIPT")
+        ( trap '' HUP; _prompt_sender_v "$HOOK_TRANSCRIPT" "${_size// /}"; event="$_V"; _write_event ) </dev/null >/dev/null 2>&1 &
+    else
+        _write_event
+    fi
 
     if [ "$event" = "start" ]; then
         # Auto-rotate on session start
@@ -1446,7 +1517,7 @@ mode_statusline() {
             since_break: (if (\$away | length) > 0 then \$today[\$away[-1].return_idx:] | calc_active(\$pause)
                   else \$today | calc_active(\$pause) end),
             project: \$proot,
-            branch: (\$session | [.[] | .b // empty] | if length > 0 then last else \"\" end),
+            branch: (\$session | [.[] | select(in_project(\$proot; \$pfold)) | .b // empty] | if length > 0 then last else \"\" end),
             today_first_t: (\$today | if length > 0 then .[0].t else 0 end),
             today_active: (\$today | calc_active(\$pause)),
             today_project_active: \$tp.active,
@@ -1504,7 +1575,14 @@ mode_statusline() {
     # separate project. Deriving both from one value makes them equal by
     # construction rather than by convention.
     local _proot _pfold
-    _project_root_v "${HOOK_CWD:-$(pwd)}"; _proot="$_V"; _pfold="$_V_ANCHORED"
+    # The line stays on the repo the session was STARTED in: the cwd follows
+    # every `cd` Claude makes, so a short job in another repo swapped the whole
+    # line to that repo's numbers. Only a start folder that is itself a repo
+    # counts; a session started above its repos (~/dev) keeps following the cwd.
+    _V_ANCHORED=false
+    [ -n "$HOOK_PROJECT_DIR" ] && _project_root_v "$HOOK_PROJECT_DIR"
+    [ "$_V_ANCHORED" = true ] || _project_root_v "${HOOK_CWD:-$(pwd)}"
+    _proot="$_V"; _pfold="$_V_ANCHORED"
     # Folding claims every path BELOW the root, which is only meaningful once a
     # real repo root resolved. With the anchor off the root is the raw cwd and
     # exact match is the whole rule; an empty root must never fold, since
@@ -1630,7 +1708,7 @@ mode_statusline() {
     fi
 
     # Tokens from Claude Code stdin JSON (rate limits, context, cost, model, effort)
-    local tok_rate_5h="" tok_rate_5h_reset="" tok_rate_5h_proj="" tok_rate_7d="" tok_rate_7d_reset="" tok_rate_7d_day="" tok_rate_7d_proj="" tok_context="" tok_cold="" tok_cost_budget="" tok_cost="" tok_model="" tok_session_name="" tok_effort=""
+    local tok_rate_5h="" tok_rate_5h_reset="" tok_rate_5h_proj="" tok_rate_7d="" tok_rate_7d_reset="" tok_rate_7d_day="" tok_rate_7d_proj="" tok_context="" tok_cold="" tok_compacted="" tok_cost_budget="" tok_cost="" tok_model="" tok_session_name="" tok_effort=""
     local tok_rate_7d_scoped="" tok_rate_7d_scoped_name="" tok_rate_7d_scoped_proj=""
     local -a _rise_t=() _rise_r=() _rise_u=()
     if [ -f "${LOGDIR}/.rate_5h_rises" ]; then
@@ -1706,6 +1784,19 @@ mode_statusline() {
         [ "$eff" = "_" ] && eff=""
         [ -n "$eff" ] && tok_effort="$eff"
         [ "$tp_path" = "_" ] && tp_path=""
+
+        # {compacted}: how long ago this session was last compacted.
+        # Read only when a line shows it, on its own or inside another group.
+        local _cmp_used="${STATUSLINE_1:-} ${STATUSLINE_2:-} ${STATUSLINE_3:-} ${GROUP_CONTEXT:-} ${GROUP_COLD:-} ${GROUP_SESSION_NAME:-} ${GROUP_MODEL:-}"
+        if [[ "$_cmp_used" == *COMPACTED* || "$_cmp_used" == *"{compacted}"* ]] && [ -f "$tp_path" ]; then
+            local _cmp_t; _cmp_t=$(_cw_compact_boundary_info "$tp_path"); _cmp_t="${_cmp_t%% *}"
+            if [ "${_cmp_t:-0}" -gt 0 ] 2>/dev/null; then
+                local _cmp_m=$(( (now - _cmp_t) / 60 ))
+                [ "$_cmp_m" -lt 0 ] && _cmp_m=0
+                if [ "$_cmp_m" -lt 60 ]; then tok_compacted="${_cmp_m}m"
+                else tok_compacted="$(( _cmp_m / 60 ))h$(( _cmp_m % 60 ))m"; fi
+            fi
+        fi
 
         # Context token: fullness % with color ramp, plus ❄<size> for the
         # most recent cold rewrite. No hit-ratio metric: it pins at 95-99% in steady state
@@ -1797,6 +1888,7 @@ mode_statusline() {
                     [ "$_cold_age" -ge "${COLD_FRESH_SECS:-900}" ] && _cold_color=$'\033[38;5;246m'
                 fi
                 tok_cold="${_cold_color}${_cold_txt}${COLOR_DEFAULT}"
+                case " ${COLD_HIDE_CAUSES:-} " in *" ${cold_lastcause:--} "*) tok_cold="" ;; esac
             fi
         fi
 
@@ -2045,7 +2137,9 @@ mode_statusline() {
                     local _uc_mtime; _mtime_v "$usage_cache"; _uc_mtime="$_V"
                     local sc_stale=0
                     [ $(( now - _uc_mtime )) -ge "${USAGE_STALE_MAX:-900}" ] && sc_stale=1
-                    if [ "$sc_stale" = 1 ]; then
+                    if [ "${SCOPED_HIDE_ZERO:-false}" = true ] && [ "${sc_pct%%.*}" = 0 ]; then
+                        :   # unused when last fetched; an old zero is not worth a "?" either
+                    elif [ "$sc_stale" = 1 ]; then
                         tok_rate_7d_scoped_name="${sc_name:-model}"
                         tok_rate_7d_scoped="?%"
                     elif [ -n "$sc_pct" ] && [ "$sc_pct" != "_" ]; then
@@ -3091,8 +3185,8 @@ mode_statusline() {
     # Token arrays (constant per statusline refresh, shared by all groups)
     local -a _atokens=( '{session}' '{session_wall}' '{today}' '{today_wall}' '{today_start}' '{today_now}' '{today_project}' '{today_claude}' '{today_you}' '{project_total}' '{total_claude}' '{total_you}' '{project}' '{branch}' '{status}' '{git}' '{timeline}' )
     local -a _avalues=( "$tok_session" "$tok_session_wall" "$tok_today" "$tok_today_wall" "$tok_today_start" "$tok_today_now" "$tok_today_project" "$tok_today_claude" "$tok_today_you" "$tok_project_total" "$tok_total_claude" "$tok_total_you" "$tok_project" "$tok_branch" "$tok_status" "$tok_git" "$tok_timeline" )
-    local -a opt_tokens=( '{last_break}' '{since_break}' '{rate_5h}' '{rate_5h_reset}' '{rate_5h_proj}' '{rate_7d}' '{rate_7d_reset}' '{rate_7d_day}' '{rate_7d_proj}' '{rate_7d_scoped_name}' '{rate_7d_scoped_proj}' '{rate_7d_scoped}' '{context}' '{cold}' '{cost_budget}' '{cost}' '{model}' '{session_name}' '{effort}' '{peer_name}' '{agents}' '{attention}' )
-    local -a opt_values=( "$tok_last_break" "$tok_since_break" "$tok_rate_5h" "$tok_rate_5h_reset" "$tok_rate_5h_proj" "$tok_rate_7d" "$tok_rate_7d_reset" "$tok_rate_7d_day" "$tok_rate_7d_proj" "$tok_rate_7d_scoped_name" "$tok_rate_7d_scoped_proj" "$tok_rate_7d_scoped" "$tok_context" "$tok_cold" "$tok_cost_budget" "$tok_cost" "$tok_model" "$tok_session_name" "$tok_effort" "$tok_peer_name" "$tok_agents" "$tok_attention" )
+    local -a opt_tokens=( '{last_break}' '{since_break}' '{rate_5h}' '{rate_5h_reset}' '{rate_5h_proj}' '{rate_7d}' '{rate_7d_reset}' '{rate_7d_day}' '{rate_7d_proj}' '{rate_7d_scoped_name}' '{rate_7d_scoped_proj}' '{rate_7d_scoped}' '{context}' '{cold}' '{compacted}' '{cost_budget}' '{cost}' '{model}' '{session_name}' '{effort}' '{peer_name}' '{agents}' '{attention}' )
+    local -a opt_values=( "$tok_last_break" "$tok_since_break" "$tok_rate_5h" "$tok_rate_5h_reset" "$tok_rate_5h_proj" "$tok_rate_7d" "$tok_rate_7d_reset" "$tok_rate_7d_day" "$tok_rate_7d_proj" "$tok_rate_7d_scoped_name" "$tok_rate_7d_scoped_proj" "$tok_rate_7d_scoped" "$tok_context" "$tok_cold" "$tok_compacted" "$tok_cost_budget" "$tok_cost" "$tok_model" "$tok_session_name" "$tok_effort" "$tok_peer_name" "$tok_agents" "$tok_attention" )
 
     # Substitute all tokens in a group template.
     # Variable-setting: sets _SUBST_NONEMPTY (0/1) and _SUBST_RESULT
@@ -3491,7 +3585,7 @@ mode_gaps() {
         | (\$buckets + [99999999]) as \$bounds
         # Collect user-turn gaps, labeled as break or downtime (Layer 3)
         | [range(1; length)
-            | select(is_user_turn(\$a; .))
+            | select(is_user_turn(\$a; .) and \$a[.].e != \"auto\")
             | {gap: (\$a[.].t - \$a[.-1].t), is_downtime: (\$a[.].e == \"start\")}]
         | {
             breaks: bucket_gaps([.[] | select(.is_downtime | not) | .gap]; \$bounds; \$pause),
@@ -3799,10 +3893,10 @@ _log_json() {
 # ceiling — different feedback, different label.
 _cw_compact_boundary_info() {
     local _l _e
-    _l=$(jq -r 'select(.type == "system" and .subtype == "compact_boundary")
+    # grep first: a long transcript is 70 MB, and jq over all of it takes seconds.
+    _l=$(grep '"subtype":"compact_boundary"' "$1" 2>/dev/null | tail -n 1 | jq -r 'select(.type == "system" and .subtype == "compact_boundary")
                 | ((.timestamp | sub("\\.[0-9]+Z$"; "Z") | fromdate | tostring)
-                   + " " + (.compactMetadata.trigger // "manual"))' \
-        "$1" 2>/dev/null | tail -n 1)
+                   + " " + (.compactMetadata.trigger // "manual"))' 2>/dev/null)
     _e=${_l%% *}
     case "${_e:-}" in ''|*[!0-9]*) _l="0 -" ;; esac
     printf '%s' "$_l"

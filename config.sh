@@ -45,6 +45,7 @@
 #   {rate_7d_scoped_name} — name of the scoped model (e.g. "Fable")
 #   {rate_7d_scoped_proj} — projected scoped usage at week's end
 #   {context}        — how full on the way to auto-compaction, and where that is (e.g. "51% of 367k")
+#   {compacted}      — how long ago this session was last compacted (17m)
 #   {cold}           — last cold-cache rewrite as ❄ 397k other (2m): size, cause,
 #                      (age); own group GROUP_COLD, empty until the first rewrite
 #   {cost}           — session cost (e.g. "$1.23")
@@ -124,6 +125,7 @@
 #GROUP_RATE_7D="➐ {rate_7d} ↻{rate_7d_day} {rate_7d_proj}"
 #GROUP_RATE_SCOPED="{rate_7d_scoped_name} {rate_7d_scoped} {rate_7d_scoped_proj}"
 #GROUP_CONTEXT="ctx {context}"
+#GROUP_COMPACTED="compacted {compacted} ago"
 #GROUP_COLD="{cold}"
 #GROUP_MODEL="{model}"
 #GROUP_SESSION_NAME="{session_name}"
@@ -140,7 +142,7 @@
 # groups are all empty is not rendered at all, so it costs no blank row when
 # nobody is waiting and appears only when someone is:
 #STATUSLINE_2="ATTENTION"
-#STATUSLINE_3="MODEL SESSION_NAME RATE_5H RATE_7D RATE_SCOPED CONTEXT COLD PEER"
+#STATUSLINE_3="MODEL SESSION_NAME RATE_5H RATE_7D RATE_SCOPED CONTEXT COMPACTED COLD PEER"
 #GROUP_DIVIDER=" · "
 
 # ---------------------------------------------------------------------------
@@ -162,6 +164,7 @@
 #GROUP_RATE_7D_COLOR="dark-gray"
 #GROUP_RATE_SCOPED_COLOR="dark-gray"
 #GROUP_CONTEXT_COLOR="dark-gray"
+#GROUP_COMPACTED_COLOR="dark-gray"
 #GROUP_BUDGET_COLOR="dark-gray"
 #GROUP_PEER_COLOR="dark-gray"
 #GROUP_COLD_COLOR="none"    # ❄ self-colours (cyan fresh / gray stale); "none"
@@ -245,6 +248,8 @@
 # cosmetic floor on top: raise it to hide small rewrites (0 = show all).
 #COLD_MIN_CTX=0             # hide rewrites whose prior context was below this
 #COLD_FRESH_SECS=900        # ❄ shows cyan this long after a rewrite, then greys
+#COLD_HIDE_CAUSES=""        # causes not shown as ❄, e.g. "compact auto-compact"
+#SCOPED_HIDE_ZERO=false      # hide the model-scoped weekly limit at 0%
 
 # ---------------------------------------------------------------------------
 # Model-scoped weekly limit (e.g. Fable on Max plans)
