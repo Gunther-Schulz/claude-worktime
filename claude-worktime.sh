@@ -1903,8 +1903,14 @@ mode_statusline() {
         [ -n "$r7d" ] && tok_rate_7d="${r7d%%.*}%"
         if [ -n "$r7d_reset" ]; then _fmt_short_v $(( r7d_reset - now )); tok_rate_7d_reset="$_V"; fi
         if [ -n "$r7d_reset" ]; then
-            local -a _days=(Thu Fri Sat Sun Mon Tue Wed)
-            tok_rate_7d_day="${_days[$(( (r7d_reset / 86400) % 7 ))]}"
+            # local time (a reset at 00:30 is not the day before); in the last 24 hours the clock time says more than the day
+            local -a _days=(Sun Mon Tue Wed Thu Fri Sat)
+            local _r7=$(( r7d_reset + 30 )) _wday
+            if [ $(( r7d_reset - now )) -gt 0 ] && [ $(( r7d_reset - now )) -lt 86400 ]; then
+                printf -v tok_rate_7d_day '%(%H:%M)T' "$_r7"
+            else
+                printf -v _wday '%(%w)T' "$_r7"; tok_rate_7d_day="${_days[$_wday]}"
+            fi
         fi
         # tok_context already set above (with cache merge)
         [ -n "$cst" ] && tok_cost=$(printf "$%.2f" "$cst")
@@ -4084,7 +4090,7 @@ Statusline token reference:
     ↘51%  ↗51%     the same, but the last 30 min were much slower (probably
                    less) or much faster (mostly a burst; keep an eye on it)
     ➐5%            7-day rate limit usage
-    ↻Sat           7-day reset weekday
+    ↻Sat           7-day reset weekday; its clock time (↻15:00) in the last 24 hours
     →12%           projected 7d usage at reset (→… while insufficient data)
 
   Context (from Claude Code)

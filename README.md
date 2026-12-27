@@ -116,7 +116,7 @@ Opus 5 (local) · ⧗30% ↻3h21m →51% · ➐ 5% ↻Sat · ctx 77% · ❄ 397k
 |---------|---------|
 | `Opus 5 (local)` | Active model + config source (local/project/global/session/default) |
 | `⧗30% ↻3h21m →51%` | 5h rate limit: used, time to reset, projected at reset. `↘`: the last 30 minutes were much slower than the mean, so probably less; `↗`: much faster, mostly a burst |
-| `➐ 5% ↻Sat` | 7d rate limit: used, reset day |
+| `➐ 5% ↻Sat` | 7d rate limit: used, reset day; in the last 24 hours the time of the reset (`↻15:00`) |
 | `ctx 77%` | Context window fullness |
 | `❄ 397k other (2m)` | Last cold-cache rewrite — size, cause, and (age); cyan when recent, gray once old. Its own `{cold}` token / `COLD` group, so it sits after `ctx` behind a normal ` · ` divider |
 | `@my-project-ab` | This session's own peer name — the address other sessions reach it by. Muted, and silently absent when it cannot be resolved; see below |
@@ -260,7 +260,7 @@ A commented-out template with all options is created on install.
 | `{rate_5h_proj}` | Projected 5h usage at reset (yellow ≥90%, red ≥100%); `↘` or `↗` instead of `→` when the last 30 minutes were much slower or faster (`RATE_5H_TREND_POINTS`) |
 | `{rate_7d}` | 7-day rate limit usage |
 | `{rate_7d_reset}` | Time until 7d window resets |
-| `{rate_7d_day}` | Reset weekday (e.g. `Sat`) |
+| `{rate_7d_day}` | Reset weekday (e.g. `Sat`), in the last 24 hours its clock time (`15:00`) |
 | `{rate_7d_proj}` | Projected 7d usage (`→…` while insufficient data) |
 | `{rate_7d_scoped}` | Model-scoped weekly limit (e.g. the Fable bucket on Max plans) |
 | `{rate_7d_scoped_name}` | Name of the scoped model (e.g. `Fable`) |

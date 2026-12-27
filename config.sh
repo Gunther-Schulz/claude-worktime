@@ -37,7 +37,7 @@
 #   {rate_5h_proj}   — projected 5h usage at reset (yellow ≥90%, red ≥100%)
 #   {rate_7d}        — 7-day rate limit usage (e.g. "5%")
 #   {rate_7d_reset}  — time until the 7d window resets
-#   {rate_7d_day}    — reset weekday (e.g. "Sat")
+#   {rate_7d_day}    — reset weekday (e.g. "Sat"), in the last 24 hours its time (15:00)
 #   {rate_7d_proj}   — projected 7d usage ("→…" while data is insufficient)
 #   {rate_7d_scoped}      — model-scoped weekly limit usage (e.g. Fable on
 #                           Max plans: "36%"); fetched from the usage API
