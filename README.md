@@ -410,6 +410,22 @@ GROUP_COMPACTED_COLOR="dark-gray"
 
 Six ship muted by default — `GROUP_RATE_7D_COLOR`, `GROUP_RATE_SCOPED_COLOR`, `GROUP_CONTEXT_COLOR`, `GROUP_COMPACTED_COLOR`, `GROUP_BUDGET_COLOR` and `GROUP_PEER_COLOR`, all `dark-gray` — and one ships as `none`: `GROUP_COLD_COLOR`. `none` means *do not wrap this group at all* — the `❄` token colors itself (cyan fresh, gray stale), and a group wrapper would repaint over that. Use `none` for any group whose template emits its own ANSI codes.
 
+### Sound when another session waits for you
+
+`{attention}` names other sessions on this machine that wait for you. It can also make a
+sound, once per wait, however many terminals are open. Off by default:
+
+```bash
+claude-worktime --sound on      # or off
+claude-worktime --sound test    # hear it
+claude-worktime --sound         # is it on?
+```
+
+`ATTENTION_SOUND=true` in `config.sh` sets the default; the command wins over it.
+`ATTENTION_SOUND_FILE` names your own sound. It rings for what the line shows, so only
+after `ATTENTION_MIN_SECS`, and only while at least one other terminal draws the line with
+`ATTENTION` in it. It needs `paplay`, `pw-play` or `afplay`; without one it stays silent.
+
 ### Colors
 
 ```bash

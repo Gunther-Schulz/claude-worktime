@@ -44,6 +44,7 @@
 #   claude-worktime --debug                 # full diagnostic info
 #   claude-worktime --doctor                # verdicts over the ledger's own health
 #   claude-worktime --repair                # remove corrupt log lines
+#   claude-worktime --sound [on|off|test]   # sound when another session waits for you
 #   claude-worktime --raw                   # JSON output (any mode)
 
 set -euo pipefail
@@ -210,6 +211,11 @@ GROUP_ATTENTION_COLOR="yellow"
 # listed: if the terminal you are reading is the one waiting, you can see it.
 ATTENTION_MIN_SECS=30
 ATTENTION_MAX_SHOWN=3
+# A sound, once per wait, when {attention} starts to name a session. Off unless
+# switched on here or with `claude-worktime --sound on` (the command wins).
+# ATTENTION_SOUND_FILE: empty = the first of ATTENTION_SOUNDS that exists.
+ATTENTION_SOUND=false
+ATTENTION_SOUND_FILE=""
 # token_budget removed: weighted tokens only tracked main conversation,
 # missing subagent costs (1.1-2.4x underestimate). Use {cost_budget} instead.
 GROUP_TOKENS=""
@@ -3089,7 +3095,7 @@ mode_statusline() {
         # Counted by hand, as in {peer_name}: under `set -u`, bash 3.2 errors on
         # an empty array's expansion, and "nobody is waiting" is the ordinary case.
         local -a _at_ages _at_names
-        local _at_n=0
+        local _at_n=0 _at_waits=""
         for _at_f in "$CLAUDE_SESSIONS_DIR"/*.json; do
             [ -f "$_at_f" ] && [ -r "$_at_f" ] || continue
             _at_pid="${_at_f##*/}"; _at_pid="${_at_pid%.json}"
@@ -3112,8 +3118,10 @@ mode_statusline() {
             [[ "$_at_c" =~ $_at_re_nm ]] || continue
             _at_names[$_at_n]="${BASH_REMATCH[1]}"
             _at_ages[$_at_n]="$_at_age"
+            _at_waits="${_at_waits}${_at_pid}_${_at_upd} "
             _at_n=$(( _at_n + 1 ))
         done
+        if [ -n "$_at_waits" ] && _sound_is_on; then _ring_new_waits "$_at_waits"; fi
         if [ "$_at_n" -gt 0 ]; then
             # Longest wait first — that is the one most likely forgotten.
             # Selection sort in-shell: N is a handful, and sorting here keeps
@@ -4046,6 +4054,81 @@ mode_rotate() {
 }
 
 # ============================================================
+# Sound for {attention}
+# ============================================================
+
+ATTENTION_SOUNDS="/usr/share/sounds/freedesktop/stereo/message-new-instant.oga
+/usr/share/sounds/freedesktop/stereo/message.oga
+/usr/share/sounds/freedesktop/stereo/bell.oga
+/System/Library/Sounds/Glass.aiff"
+
+# What `--sound on|off` wrote wins over the config. No process is started: this
+# runs at each redraw while somebody waits.
+_sound_is_on() {
+    local v="$ATTENTION_SOUND"
+    if [ -r "${DATADIR}/.sound" ]; then read -r v < "${DATADIR}/.sound" || true; fi
+    case "$v" in true|on) return 0 ;; esac
+    return 1
+}
+
+# Play the sound in the background, cut off after ten seconds at the latest
+# where `timeout` exists. No player or no file: silence, and status 1.
+_play_sound() {
+    local file="$ATTENTION_SOUND_FILE" f p cut=""
+    if [ -z "$file" ]; then
+        while IFS= read -r f; do
+            if [ -r "$f" ]; then file="$f"; break; fi
+        done <<< "$ATTENTION_SOUNDS"
+    fi
+    [ -n "$file" ] && [ -r "$file" ] || return 1
+    if command -v timeout >/dev/null 2>&1; then cut="timeout 10"; fi
+    for p in paplay pw-play afplay; do
+        if command -v "$p" >/dev/null 2>&1; then
+            ( $cut "$p" "$file" </dev/null >/dev/null 2>&1 & )
+            return 0
+        fi
+    done
+    return 1
+}
+
+# $1: the waits on show, "<pid>_<since> ..." each. Every open terminal draws this
+# line, so a wait is claimed by creating its file with noclobber: one terminal
+# succeeds and rings, for all others and all later redraws the file is there.
+# A claim that cannot be written rings nothing, or it would ring for ever.
+_ring_new_waits() {
+    local w f pid new=""
+    for w in $1; do
+        f="${DATADIR}/.rang_${w}"
+        [ -e "$f" ] && continue
+        if ( set -C; : > "$f" ) 2>/dev/null; then new="$new $w"; fi
+    done
+    [ -n "$new" ] || return 0
+    # A claim goes when its session is gone or waits anew. Not when it is merely
+    # missing in $1: a terminal leaves out its own session, so two waiting ones
+    # would keep removing each other's claim and ring in turns.
+    for f in "${DATADIR}"/.rang_*; do
+        w="${f##*/.rang_}"; pid="${w%%_*}"
+        case "$new " in *" $w "*) continue ;; *" ${pid}_"*) rm -f "$f" 2>/dev/null || true; continue ;; esac
+        kill -0 "$pid" 2>/dev/null || rm -f "$f" 2>/dev/null || true
+    done
+    _play_sound || true
+}
+
+cmd_sound() {
+    case "${1:-}" in
+        on|off)
+            mkdir -p "$DATADIR" && printf '%s\n' "$1" > "${DATADIR}/.sound" || return 1
+            echo "Sound when another session waits for you: $1" ;;
+        test)
+            _play_sound || { echo "No sound: no player (paplay, pw-play, afplay) or no sound file" >&2; return 1; } ;;
+        "")
+            if _sound_is_on; then echo "Sound when another session waits for you: on"
+            else echo "Sound when another session waits for you: off"; fi ;;
+        *)  echo "claude-worktime: --sound takes on, off or test" >&2; return 2 ;;
+    esac
+}
+
+# ============================================================
 # Main
 # ============================================================
 
@@ -4056,6 +4139,7 @@ case "${1:-}" in
         exit 0
         ;;
     --check) cmd_check; exit $? ;;
+    --sound) cmd_sound "${2:-}"; exit $? ;;
     --debug) cmd_debug; exit $? ;;
     --doctor) cmd_doctor; exit $? ;;
     --tokens)

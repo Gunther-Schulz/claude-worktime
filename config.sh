@@ -202,6 +202,10 @@
 # lower it only if you would rather see every brief wait than miss a long one.
 #ATTENTION_MIN_SECS=30        # ignore waits shorter than this (seconds)
 #ATTENTION_MAX_SHOWN=3        # sessions named; the rest counted as "+N more"
+#ATTENTION_SOUND=false        # true: one sound when a session appears there.
+                             # `claude-worktime --sound on|off` switches it
+                             # any time and wins over this line.
+#ATTENTION_SOUND_FILE=""      # your own sound file; empty = a system sound
 
 # ---------------------------------------------------------------------------
 # Cold-cache counter (❄) & prompt-submit guard
