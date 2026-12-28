@@ -2,21 +2,16 @@
 
 Track active working time in [Claude Code](https://claude.com/claude-code) sessions.
 
-```
-my-org/my-project (main ✓) · ⏱  today 2h32m 🤖55m 👤1h37m · total 12h30m
-08:22 ▪▪▪···▪▪▪▪··▪▪▪ 17:30 · ▶ 1h12m ⏸ 20m
-Opus 5 (session) · ⧗30% ↻3h21m →51% · ➐ 5% ↻Sat · ctx 77% · ❄ 428k resume (5m)
-```
+![The status line: work done today, the day as bars, model and limits](assets/statusline.svg)
 
 Three lines, three perspectives on the same data:
 - **Line 1** — work done: project time with Claude/You split
-- **Line 2** — your day: presence timeline, break rhythm
+- **Line 2** — your day: a bar for every 20 minutes, a gap where nothing happened, break rhythm
 - **Line 3** — model, rate limits, token budget, context, and the last cold-cache rewrite
 
-The `❄` above is a FRESH one; past `COLD_FRESH_SECS` (default 15min) the same
-token dims to gray, so an old event recedes instead of reading like a new one.
-The fence above is monochrome and cannot show that, so here is the difference
-itself:
+After a cold-cache rewrite a `❄` token joins line 3. Past `COLD_FRESH_SECS`
+(default 15min) it dims to gray, so an old event recedes instead of reading
+like a new one:
 
 ![The ❄ token: cyan while fresh, gray once older than COLD_FRESH_SECS](assets/cold-fresh-stale.svg)
 
@@ -79,12 +74,12 @@ Total productive time, split into Claude's work and yours. Scoped to the current
 
 **Line 2 — Your day** (cross-session):
 ```
-08:22 ▪▪▪···▪▪▪▪··▪▪▪ 17:30 · ▶ 1h12m ⏸ 20m
+08:22 ▂▃▄   ▁▃▅▂  ▄▆▃ 17:30 · ▶ 1h12m ⏸ 20m
 ```
 
 | Element | Meaning |
 |---------|---------|
-| `▪▪··▪▪▪` | Day timeline — ▪ = present, · = away |
+| `▂▃▄   ▁▃▅` | Day timeline — one bar per 20 minutes, its height is how much of the 5h limit was used; a gap = nothing happened. Without rate-limit figures: `▪▪··▪▪▪`, ▪ = present, · = away |
 | `08:22` | Start time (first event today) |
 | `17:30` | Time of the last statusline render — how far it lags your actual clock is how stale the session is |
 | `▶ 1h12m` | Presence streak since last break (yellow >1.5h, red >2.5h) |
@@ -103,9 +98,9 @@ STATUSLINE_3="MODEL RATE_5H CONTEXT COLD NOW"
 
 Resolution is `%H:%M`, enough for "is this session stale" but not for "did that bust just happen".
 
-With rate-limit figures the height of each bar (`▁` to `█`) is the share of the 5h limit used in that slot: half height is the pace that lasts exactly five hours. Green while you were there, gray (`COLOR_TIMELINE_ALONE`) while Claude worked without you, `·` for neither. `TIMELINE_USAGE=false` brings back the plain present/away bar.
+With rate-limit figures the height of each bar (`▁` to `█`) is the share of the 5h limit used in that slot: half height is the pace that lasts exactly five hours. Green while you were there, gray (`COLOR_TIMELINE_ALONE`) while Claude worked without you, blank for neither. Slots from before the first figure keep the plain glyphs, and without any figures the whole bar is plain: `▪` present, `·` away. `TIMELINE_USAGE=false` brings back the plain present/away bar.
 
-The bar itself is one character per time slot (`TIMELINE_SLOT`, default: 1200 seconds / 20 minutes). Set to `1800` for 30-minute, `3600` for hourly, or `900` for 15-minute resolution. The glyphs are `TIMELINE_CHAR_WORK` / `TIMELINE_CHAR_AWAY` — how heavy the bar reads depends on the terminal font, so `▪ ■ █ ▮ ▬` are all worth a try — and they take their color from `COLOR_TIMELINE_WORK` / `COLOR_TIMELINE_BREAK` (both `green` by default, so the bar reads as one shape; set them apart to separate work from away).
+The bar itself is one character per time slot (`TIMELINE_SLOT`, default: 1200 seconds / 20 minutes). Set to `1800` for 30-minute, `3600` for hourly, or `900` for 15-minute resolution. The plain glyphs are `TIMELINE_CHAR_WORK` / `TIMELINE_CHAR_AWAY`; a `TIMELINE_CHAR_AWAY` of your own also fills the gaps between the usage bars (`TIMELINE_CHAR_AWAY="·"` for dots). How heavy the plain bar reads depends on the terminal font, so `▪ ■ █ ▮ ▬` are all worth a try. They take their color from `COLOR_TIMELINE_WORK` / `COLOR_TIMELINE_BREAK` (both `green` by default, so the bar reads as one shape; set them apart to separate work from away).
 
 **Line 3 — Model & limits**:
 ```
@@ -129,7 +124,7 @@ claude-worktime --today               # today's total
 claude-worktime --week                # this week
 claude-worktime --since 2026-03-25    # since a date
 claude-worktime --breakdown --today   # Claude vs You time split
-claude-worktime --gaps --today        # gap distribution (tune threshold)
+claude-worktime --gaps --today        # gap distribution (tune threshold; steps: GAP_BUCKETS)
 claude-worktime --summary --today     # per-project breakdown
 claude-worktime --csv --today         # export as CSV
 claude-worktime --cost --today        # cost analysis
@@ -241,7 +236,7 @@ A commented-out template with all options is created on install.
 | `{total_you}` | All-time your active time for current project |
 | `{since_break}` | ▶ 2h40m — presence streak since last break |
 | `{last_break}` | ⏸ 41m — most recent break duration (hidden until first break) |
-| `{timeline}` | ▪▪··▪▪▪ — day timeline (▪=present ·=away), one char per `TIMELINE_SLOT` |
+| `{timeline}` | ▂▃▄  ▁▃ — day timeline, one char per `TIMELINE_SLOT`: height = 5h limit used, blank = nothing happened; without figures ▪=present ·=away |
 
 **Project tokens:**
 
@@ -261,7 +256,7 @@ A commented-out template with all options is created on install.
 | `{rate_7d}` | 7-day rate limit usage |
 | `{rate_7d_reset}` | Time until 7d window resets |
 | `{rate_7d_day}` | Reset weekday (e.g. `Sat`), in the last 24 hours its clock time (`15:00`) |
-| `{rate_7d_proj}` | Projected 7d usage (`→…` while insufficient data) |
+| `{rate_7d_proj}` | Projected 7d usage (`→…` during the first `RATE_7D_PROJ_MIN_DAYS`, default 1) |
 | `{rate_7d_scoped}` | Model-scoped weekly limit (e.g. the Fable bucket on Max plans) |
 | `{rate_7d_scoped_name}` | Name of the scoped model (e.g. `Fable`) |
 | `{rate_7d_scoped_proj}` | Projected scoped usage at week's end |
@@ -272,8 +267,10 @@ A commented-out template with all options is created on install.
 | `{cost}` | Session cost (e.g. `$1.23`) |
 | `{model}` | Model name + source when overridden (e.g. `Opus 4.6 (local)`) |
 | `{effort}` | Reasoning effort level (`low` / `medium` / `high` / `xhigh` / `max`). Hidden when the active model doesn't support effort. |
+| `{session_name}` | The session's own title, as Claude Code or you named it; cut at `SESSION_NAME_MAX` (24) characters, empty without one |
 | `{peer_name}` | This session's own cross-session peer name, rendered with an `@` prefix (e.g. `@my-project-ab`) so it reads as an address — the one other sessions reach it by. Matched from the stdin session id against Claude Code's live-session registry, and resolved by process where one session id has more than one live process; silently empty when that lookup does not resolve, and left out where `{session_name}` already shows the same name. See below |
 | `{agents}` | This session's subagents that are working now, each with how long it has been quiet — `lane-a 12s, lane-b ⚠14m +2 more, 3 idle`. Idle teammates are counted; finished and interrupted agents are not shown; silently empty when nothing is working or the logs cannot be read. See below |
+| `{attention}` | ⚠ waiting on you: my-api 4m — other sessions on this machine that wait for you, longest first; empty when none does. Shown from `ATTENTION_MIN_SECS` (30) on, at most `ATTENTION_MAX_SHOWN` (3) by name, the rest counted. Yellow (`GROUP_ATTENTION_COLOR`) |
 
 Empty tokens are automatically removed along with their surrounding separators.
 
@@ -376,11 +373,13 @@ GROUP_MODEL="{model}"
 GROUP_EFFORT="{effort}"
 GROUP_PEER="{peer_name}"
 GROUP_AGENTS="agents {agents}"
+GROUP_ATTENTION="{attention}"
+GROUP_SESSION_NAME="{session_name}"
 
 # Lines (space-separated group names)
 STATUSLINE_1="PROJECT TODAY TOTAL"
-STATUSLINE_2="TIMELINE BREAKS AGENTS"
-STATUSLINE_3="MODEL RATE_5H RATE_7D RATE_SCOPED CONTEXT COMPACTED COLD PEER"
+STATUSLINE_2="ATTENTION TIMELINE BREAKS AGENTS"
+STATUSLINE_3="MODEL SESSION_NAME RATE_5H RATE_7D RATE_SCOPED CONTEXT COMPACTED COLD PEER"
 GROUP_DIVIDER=" · "
 ```
 

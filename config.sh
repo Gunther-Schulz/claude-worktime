@@ -345,7 +345,7 @@
 # ASCII glyph could match inside an ANSI sequence. How heavy the bar reads is
 # font-dependent — ▪ is a small square, ■ a full one, ▮ a narrow vertical bar.
 #TIMELINE_CHAR_WORK="▪"   # alternatives: ■ █ ▮ ▬
-#TIMELINE_CHAR_AWAY="·"   # alternatives: □ ▫ ░ ▯ ‧
+#TIMELINE_CHAR_AWAY=""   # "" = · among the plain squares, blank among the usage bars; or your own: · □ ▫ ░ ▯ ‧
 # Bar heights ▁ to █ by how much of the 5h limit each slot used; half height is
 # the pace that lasts exactly five hours. Colored COLOR_TIMELINE_WORK while you
 # were there, COLOR_TIMELINE_ALONE while Claude worked without you. false = only

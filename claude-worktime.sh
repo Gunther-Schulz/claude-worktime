@@ -287,7 +287,7 @@ TIMELINE_USAGE=true            # bar height = share of the 5h limit used in the 
 # so an ASCII glyph could match inside an ANSI sequence.
 #   ■ □ square    ▪ ▫ small square (default)    █ ░ full cell    ▮ ▯ vertical bar
 TIMELINE_CHAR_WORK="▪"
-TIMELINE_CHAR_AWAY="·"
+TIMELINE_CHAR_AWAY=""   # "" = · among the plain squares, blank among the usage bars
 TIMELINE_SLOT=1200  # seconds per timeline block (1200=20min, 1800=30min, 3600=1h)
 COLOR_DEFAULT="dark-gray"
 RATE_7D_PROJ_MIN_DAYS=1
@@ -3158,7 +3158,7 @@ mode_statusline() {
         # Usage per slot, from the rises: half height is the pace that lasts exactly
         # five hours. Slots before the first rise on file keep the plain glyphs.
         if [ "${TIMELINE_USAGE:-true}" = true ] && [ "${#_rise_t[@]}" -gt 1 ]; then
-            local _slot="${TIMELINE_SLOT:-1800}" _i _s _d _len _lvl _rest="$tok_timeline" _bars=""
+            local _slot="${TIMELINE_SLOT:-1800}" _i _s _d _len _lvl _rest="$tok_timeline" _bars="" _blank=$'\xc2\xa0'
             local -a _use=() _heights=( '' ▁ ▂ ▃ ▄ ▅ ▆ ▇ █ )
             for (( _i = 1; _i < ${#_rise_t[@]}; _i++ )); do
                 _s=$(( _rise_t[_i] / _slot - _tl_slot0 ))
@@ -3183,6 +3183,10 @@ mode_statusline() {
                     if [ "$_lvl" -gt 0 ]; then
                         _glyph="${_heights[_lvl]}"
                         $_here || _col="$COLOR_TIMELINE_ALONE"
+                    else
+                        # Nothing happened: a gap among bars. A no-break space, since a
+                        # plain one could be trimmed. A glyph set in the config is kept.
+                        _glyph="${TIMELINE_CHAR_AWAY:-$_blank}"
                     fi
                 fi
                 if [ -n "$_col" ]; then _bars="${_bars}${_col}${_glyph}${COLOR_DEFAULT}"; else _bars="${_bars}${_glyph}"; fi
@@ -4154,7 +4158,7 @@ Statusline token reference:
     total 8h30m    all-time total for this project
     🤖 total       all-time Claude work for this project
     👤 total       all-time your work for this project
-    08:22 ▄▂··█▅ 17:30  day timeline (height = 5h limit used, gray = without you, ·=away) between today's
+    08:22 ▄▂  █▅ 17:30  day timeline (height = 5h limit used, gray = without you, gap = nothing) between today's
                    first event and the {today_now} render stamp
     17:30          clock time at the last statusline render — the staleness
                    anchor. The statusline only re-renders on activity, so an

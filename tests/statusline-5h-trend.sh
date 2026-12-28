@@ -52,15 +52,18 @@ if [ "$(date -d "@$((s0 * 1200))" +%F 2>/dev/null)" = "$(date +%F)" ]; then
   { for i in $(seq 0 60 2340); do echo "{\"t\":$((s0 * 1200 + i)),\"p\":\"$TMP/demo\",\"b\":\"\",\"s\":\"sid-a\",\"e\":\"prompt\"}"; done
     echo "{\"t\":$((n - 1)),\"p\":\"$TMP/demo\",\"b\":\"\",\"s\":\"sid-a\",\"e\":\"prompt\"}"; } > "$D/activity.jsonl"
   bar() { printf '{"session_id":"sid-a","cwd":"%s","model":{"id":"x","display_name":"X"}}' "$TMP/demo" | "$SCRIPT" --statusline 2>/dev/null | head -1; }
-  plain() { bar | sed 's/\x1b\[[0-9;]*m//g' | sed 's/^[0-9:]* //; s/ [0-9:]*$//' | grep -oE '^(▪|·|▁|▂|▃|▄|▅|▆|▇|█){5}'; }
+  plain() { bar | sed 's/\x1b\[[0-9;]*m//g' | sed 's/^[0-9:]* //; s/ [0-9:]*$//' | sed $'s/\xc2\xa0/_/g' | grep -oE '^(▪|·|_|▁|▂|▃|▄|▅|▆|▇|█){5}'; }  # _ stands for a blank slot
   rm -f "$D/.rate_5h_rises"; ok "no figures: the plain bar" "$(plain)" "▪▪···"
   { echo "$((s0 * 1200 - 60)) $r 10"; echo "$((s0 * 1200 + 600)) $r 17"; echo "$((s0 * 1200 + 3 * 1200 + 600)) $r 47"; } > "$D/.rate_5h_rises"
-  ok "even pace is half height, none is the lowest, alone counts too" "$(plain)" "▄▁·█·"
+  ok "even pace is half height, none is the lowest, alone counts too" "$(plain)" "▄▁_█_"
   ok "alone is gray" "$(bar | grep -c $'\x1b\[90m█')" 1
   { echo "$((s0 * 1200 - 60)) $((s0 * 1200 + 30)) 90"; echo "$((s0 * 1200 + 600)) $r 7"; } > "$D/.rate_5h_rises"
-  ok "a new window starts at zero" "$(plain)" "▄▁···"
+  ok "a new window starts at zero" "$(plain)" "▄▁___"
   { echo "$((s0 * 1200 + 1300)) $r 10"; echo "$((s0 * 1200 + 1900)) $r 17"; } > "$D/.rate_5h_rises"
-  ok "before the first figure the plain glyphs stay" "$(plain)" "▪▄···"
+  ok "before the first figure the plain glyphs stay" "$(plain)" "▪▄___"
+  cp "$XDG_CONFIG_HOME/claude-worktime/config.sh" "$TMP/keep"; echo 'TIMELINE_CHAR_AWAY="░"' >> "$XDG_CONFIG_HOME/claude-worktime/config.sh"
+  ok "a glyph of one's own stays among the bars" "$(bar | grep -o '░' | wc -l | tr -d ' ')" 3
+  cp "$TMP/keep" "$XDG_CONFIG_HOME/claude-worktime/config.sh"
   echo 'TIMELINE_USAGE=false' >> "$XDG_CONFIG_HOME/claude-worktime/config.sh"; ok "switched off" "$(plain)" "▪▪···"
 else echo "SKIP: timeline cases need two hours of today"; fi
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
