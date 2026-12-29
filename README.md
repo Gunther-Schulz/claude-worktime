@@ -84,7 +84,7 @@ A day is summed from its stored events, so the figures reach back as far as the 
 
 For the current project, `today`, `total`, week and month are the time in which a session of the project **or you in it** were at work, overlapping time counted once; `🤖` (at least one session at work) and `👤` (your turns) are each at most that, and their sum may be more. **The way of counting changed with this version** (before, all sessions shared one clock), and totals stored by an earlier version stay as they were counted.
 
-`🤖` counts a stretch while the session gives a sign of life at least every `PAUSE_THRESHOLD` (15 minutes): a short wait for a permission counts, a turn left standing for hours does not, and neither does one single tool that runs silently for longer. `{today}` over all projects, the day bar and the reports (`--summary`, `--breakdown`, …) stay on the one shared clock, where each stretch of time goes to one project only; so a project's figure on the line can be larger than in a report, or than `{today}`.
+A silent stretch longer than `PAUSE_THRESHOLD` (15 minutes) counts for `🤖` where it ends with a finished tool or an answer: a long build counts in full, a turn that was interrupted or left standing does not. A long wait for a permission looks exactly like a long tool and **counts**, and so does the time a laptop sleeps while a tool is running: the log holds no difference. `{today}` over all projects, the day bar and the reports (`--summary`, `--breakdown`, …) stay on the one shared clock, where each stretch of time goes to one project only; so a project's figure on the line can be larger than in a report, or than `{today}`.
 
 **Line 2 — Your day** (cross-session):
 ```

@@ -511,10 +511,12 @@ def active_by_project($pause):
 #
 # claude: the time in which at least one session of the project was at work.
 #   Each session is read by itself, from an event of a Claude turn to the next
-#   event of the SAME session, whatever other sessions log meanwhile. Only a
-#   stretch of at most $pause counts, a sign of life at least that often: an
-#   interrupted turn logs no response, and a session left inside a tool says
-#   nothing for hours.
+#   event of the SAME session, whatever other sessions log meanwhile. A stretch
+#   longer than $pause counts only where it ends in tool_end or response: a long
+#   tool or answer that did finish. After an interruption the next event is a
+#   prompt, and a session left alone says nothing more: neither counts. A wait
+#   for a permission, or a machine asleep while a tool runs, ends in tool_end
+#   too and counts; the log cannot tell them from a long tool.
 # user: your turns on the one shared clock, in the project of the earlier event.
 # active: the time in which either was there, overlapping time once. So claude
 #   and user are each at most active, and their sum may be more.
@@ -531,7 +533,8 @@ def stretches($pause):
   + [ group_by(.s)[] | . as $a | range(1; length) as $i
       | $a[$i-1] as $p | $a[$i] as $q
       | select($p.e != "response" and $p.e != "start" and $q.e != "start"
-               and $q.t > $p.t and $q.t - $p.t <= $pause)
+               and $q.t > $p.t
+               and ($q.t - $p.t <= $pause or $q.e == "tool_end" or $q.e == "response"))
       | {p: $p.p, k: "c", s: $p.t, e: $q.t} ];
 def covered:
   map([.s, .e]) | sort

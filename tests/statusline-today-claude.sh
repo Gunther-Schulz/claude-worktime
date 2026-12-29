@@ -36,5 +36,9 @@ ev 20000 a s1 prompt; ev 20600 a s1 response
 ev 30000 a s4 tool_start; ev 39000 a s4 start
 check "a turn that never ended does not run into the next start" 1h50m
 ev 40000 a s5 tool_start; ev 45000 a s5 prompt
-check "hours without a sign of life are not work" 1h50m
+check "hours without a sign of life, ended by a prompt, are not work" 1h50m
+ev 50000 a s6 tool_start; ev 52400 a s6 tool_end
+check "a tool of 40 minutes that finished counts in full" 2h30m
+ev 60000 a s7 prompt; ev 61200 a s7 response
+check "so does a long answer without tools" 2h50m
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }

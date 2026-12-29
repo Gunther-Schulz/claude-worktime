@@ -38,11 +38,12 @@ hand for the same reason.
   one runs after it, two extra processes over the whole log. Done when a draw on
   a log with one torn line costs about what it costs on a clean one.
 
-- **A turn that was interrupted counts as work on the shared clock until the
-  next event** (`today`, `total`, the reports), when no other session logged in
-  between; `{today_claude}` drops stretches longer than `PAUSE_THRESHOLD`, and
-  with them one tool that really runs silently that long. Missing: a signal in
-  the hooks that tells an interrupted turn from a long tool.
+- **A machine asleep, or a permission unanswered, during a tool counts as work**
+  (`{today_claude}`, today, total, week, month): the stretch ends in `tool_end`
+  like a long build's. Missing: a signal that tells them apart (a hook on the
+  permission request and on its answer; a heartbeat that stops with the machine).
+  An interrupted turn still counts on the shared clock (`{today}`, the reports)
+  until the next event, when no other session logged in between.
 
 - **READY — `other` in the ledger is a RACED READ of the transcript, not a
   missing cause: every one of four measured events had a real
