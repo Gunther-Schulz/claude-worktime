@@ -27,6 +27,12 @@ hand for the same reason.
 
 ## Ready
 
+- **`--summary` without a date means only what is in the live log** (today, with
+  daily rotation), though the stored totals of the rotated days are there.
+  Counting them is a few lines, but `tests/project-totals-plausibility.sh` rests
+  on the present meaning (the sum fits in the live log's time span). To decide
+  first: what `--summary` alone is to mean.
+
 - **One torn line in the log makes each draw two to three times slower** until
   the next rotation or `--repair`: the direct `jq` read fails and the tolerant
   one runs after it, two extra processes over the whole log. Done when a draw on

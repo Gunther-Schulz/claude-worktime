@@ -3531,14 +3531,6 @@ mode_breakdown() {
 mode_summary() {
     local raw=$1 since=$2 filter=$3 branch_filter=$4 session_filter=${5:-}
     local entries; entries=$(_entries "$since" "$filter" "$branch_filter" "$session_filter")
-    # Without a date or a branch or session, the days already rotated count too:
-    # their totals stand in the log (they carry no branch and no session).
-    if [ "$since" -le 0 ] && [ -z "$branch_filter$session_filter" ]; then
-        local _sum_filter='select(.type == "summary")'
-        [ -n "$filter" ] && _sum_filter="$_sum_filter | select(.p | test(\"$filter\"))"
-        local _sums; _sums=$(_safe_log "$LOGFILE" | jq -c "$_sum_filter" 2>/dev/null || true)
-        [ -n "$_sums" ] && entries="${entries:+$entries$'\n'}$_sums"
-    fi
 
     if [ -z "$entries" ]; then
         if $raw; then echo '{}'; else echo "No activity recorded"; fi; return; fi
@@ -3546,10 +3538,7 @@ mode_summary() {
     local result
     result=$(echo "$entries" | jq -s --argjson pause "$PAUSE_THRESHOLD" "
         ${JQ_CALC}
-        [.[] | select(.type == \"summary\")] as \$sums
-        | [.[] | select((.type // null) == null)] | sort_by(.t) | active_by_project(\$pause)
-        | reduce \$sums[] as \$s (.; .[\$s.p] += \$s.active)
-        | to_entries | map({
+        sort_by(.t) | active_by_project(\$pause) | to_entries | map({
             project: (.key | split(\"/\") | if length >= 2 then [.[-2], .[-1]] | join(\"/\") else last end),
             active: .value
         }) | sort_by(-.active)

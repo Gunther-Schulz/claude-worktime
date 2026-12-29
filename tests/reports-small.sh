@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Cost records outlive a rotation; --summary without a date counts rotated days;
-# --since refuses what is no date; old per-session state is removed; hook input
+# Cost records outlive a rotation; --since refuses what is no date; old per-session state is removed; hook input
 # with a space after the colon is read. Made-up data.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
@@ -20,7 +19,6 @@ ok() { if [[ $2 == $3 ]]; then echo "PASS: $1"; else echo "FAIL: $1: got '$2', e
 "$SCRIPT" --rotate >/dev/null 2>&1
 ok "cost records are archived with their day" "$(cat "$TMP/data"/activity-*.jsonl 2>/dev/null | grep -c '"type":"cost"')" 2
 ok "--cost over more than today" "$("$SCRIPT" --cost --since 2020-01-01 2>&1 | grep Total)" '*2.00'
-ok "--summary without a date counts the rotated day" "$("$SCRIPT" --summary 2>&1)" '*1h 0min*'
 ok "--session does not read cost records as work" "$("$SCRIPT" --session o --raw 2>&1 | jq -r .active)" 3600
 "$SCRIPT" --since gestern >"$TMP/out" 2>&1; rc=$?
 ok "--since with no date is refused" "$rc $(cat "$TMP/out")" '2 *not a date: gestern'
