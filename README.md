@@ -184,6 +184,8 @@ Cost by project:
   Total: $3.46
 ```
 
+A session's cost counts in the window in which it was added: with `--today`, a session that began yesterday shows what it added today.
+
 This shows what your session would cost at API rates. On subscription plans (Pro/Max), this is informational — not your actual bill. Your real budget is the rate limit windows.
 
 ### Cold-cache history

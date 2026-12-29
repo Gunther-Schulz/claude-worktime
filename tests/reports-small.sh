@@ -18,7 +18,7 @@ fails=0
 ok() { if [[ $2 == $3 ]]; then echo "PASS: $1"; else echo "FAIL: $1: got '$2', expected '$3'"; fails=$((fails + 1)); fi; }
 "$SCRIPT" --rotate >/dev/null 2>&1
 ok "cost records are archived with their day" "$(cat "$TMP/data"/activity-*.jsonl 2>/dev/null | grep -c '"type":"cost"')" 2
-ok "--cost over more than today" "$("$SCRIPT" --cost --since 2020-01-01 2>&1 | grep Total)" '*2.00'
+ok "--cost over more than today" "$("$SCRIPT" --cost --since 2020-01-01 2>&1 | grep Total)" '*3.00'
 ok "--session does not read cost records as work" "$("$SCRIPT" --session o --raw 2>&1 | jq -r .active)" 3600
 "$SCRIPT" --since gestern >"$TMP/out" 2>&1; rc=$?
 ok "--since with no date is refused" "$rc $(cat "$TMP/out")" '2 *not a date: gestern'

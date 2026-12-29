@@ -3792,8 +3792,19 @@ mode_cost() {
     [ -n "$filter" ] && cost_filter="$cost_filter | select(.p | test(\"$filter\"))"
     [ -n "$branch_filter" ] && cost_filter="$cost_filter | select(.b // \"\" | test(\"$branch_filter\"))"
 
+    # A record holds the session's total so far. Each becomes what was added since
+    # the one before it, over all files, then the filters pick: what a window
+    # holds is what was added inside it. A total under half the one before
+    # started over; a smaller drop is two draws written out of order.
     local cost_entries
-    cost_entries=$(cat "${files[@]}" 2>/dev/null | jq -Rc 'fromjson? // empty' 2>/dev/null | jq -c "$cost_filter" 2>/dev/null || true)
+    cost_entries=$(cat "${files[@]}" 2>/dev/null | jq -Rc 'fromjson? // empty | select(.type == "cost")' 2>/dev/null \
+        | jq -sc 'group_by(.s)[] | sort_by([.t, .cost])
+            | foreach .[] as $r ({top: 0};
+                if $r.cost >= .top then {top: $r.cost, add: ($r.cost - .top)}
+                elif $r.cost < .top / 2 then {top: $r.cost, add: $r.cost}
+                else {top: .top, add: 0} end;
+                $r + {cost: .add})' 2>/dev/null \
+        | jq -c "$cost_filter" 2>/dev/null || true)
 
     if [ -z "$cost_entries" ]; then
         if $raw; then echo '{"total":0,"sessions":{}}'
@@ -3807,21 +3818,19 @@ mode_cost() {
                 session: .[0].s,
                 project: ([.[] | .p] | last | split("/") | if length >= 2 then [.[-2], .[-1]] | join("/") else last end),
                 branch: ([.[] | .b // empty] | if length > 0 then last else "" end),
-                cost: (if length > 1 then (.[-1].cost - .[0].cost) else .[-1].cost end)
+                cost: ([.[].cost] | add)
             }) | {
                 total: (map(.cost) | add // 0),
                 by_project: (group_by(.project) | map({project: .[0].project, cost: ([.[].cost] | add)}) | sort_by(-.cost))
             }'
     else
-        # Per-session cost (diff of first and last cost entry per session)
         local result
         result=$(echo "$cost_entries" | jq -s '
             group_by(.s) | map({
                 session: .[0].s[:12],
                 project: ([.[] | .p] | last | split("/") | if length >= 2 then [.[-2], .[-1]] | join("/") else last end),
                 branch: ([.[] | .b // empty] | if length > 0 then last else "" end),
-                cost: (if length > 1 then (.[-1].cost - .[0].cost) else .[-1].cost end),
-                cost_abs: .[-1].cost
+                cost: ([.[].cost] | add)
             }) | sort_by(-.cost)
         ')
 
@@ -4153,9 +4162,10 @@ _do_rotate_copy() {
 
     # Rewrite active log: existing summaries + new summaries + current entries + token entries
     # Token entries are not archived (budget state carries the cross-window prior instead).
-    local existing_summaries current_entries token_entries cold_entries rewrite_error=""
+    local existing_summaries current_entries token_entries cold_entries cost_entries rewrite_error=""
     existing_summaries=$(_safe_log "$snap" | jq -c 'select(.type == "summary")' 2>/dev/null) || rewrite_error="summaries"
     current_entries=$(_safe_log "$snap" | jq -c --argjson since "$ROTATE_CUTOFF" 'select((.type // null) == null and .t >= $since)' 2>/dev/null) || rewrite_error="current entries"
+    cost_entries=$(_safe_log "$snap" | jq -c --argjson since "$ROTATE_CUTOFF" 'select(.type == "cost" and .t >= $since)' 2>/dev/null) || rewrite_error="cost entries"
     token_entries=$(_safe_log "$snap" | jq -c --argjson since "$token_cutoff" 'select(.type == "tokens" and .t >= $since)' 2>/dev/null) || rewrite_error="token entries"
     # Cold-cache events: rare, kept 90 days for longitudinal TTL analysis
     cold_entries=$(_safe_log "$snap" | jq -c --argjson since "$(( ROTATE_CUTOFF - 7776000 ))" 'select(.type == "cold" and .t >= $since)' 2>/dev/null) || rewrite_error="cold entries"
@@ -4171,6 +4181,7 @@ _do_rotate_copy() {
     { [ -n "$existing_summaries" ] && echo "$existing_summaries"
       [ -n "$summaries" ] && echo "$summaries"
       [ -n "$current_entries" ] && echo "$current_entries"
+      [ -n "$cost_entries" ] && echo "$cost_entries"
       [ -n "$token_entries" ] && echo "$token_entries"
       [ -n "$cold_entries" ] && echo "$cold_entries"
       :  # group must exit 0 — an empty last entry class would skip the swap
