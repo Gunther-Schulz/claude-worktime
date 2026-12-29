@@ -1521,6 +1521,111 @@ _current_session_id() {
 }
 
 # ============================================================
+# Week and month of a project ({week_project}, {month_project})
+# ============================================================
+# The days before today are summed once, per day and path, and kept in
+# .days_cache; a draw only adds them up. A day is summed from its events, by the
+# rule of the total (split_by_project), each day by itself as daily rotation
+# does it. Built in the background, never during a draw.
+#
+# .days_cache: "v1 <built on> <days from> <pause> <oldest event on file>", then
+# one "day TAB seconds TAB path" per line.
+_days_build() { # today (date), its midnight, first day needed (date), cache
+    local today="$1" today_ts="$2" need="$3" cache="$4" start="$3" keep="" first
+    local v built from pause rest
+    if [ -f "$cache" ] && read -r v built from pause rest < "$cache" \
+       && [ "$v" = v1 ] && [ "$pause" = "$PAUSE_THRESHOLD" ] && ! [[ "$from" > "$need" ]]; then
+        start="$built"
+        keep=$(awk -F '\t' -v a="$need" -v b="$built" 'NR > 1 && $1 >= a && $1 < b' "$cache")
+    fi
+    local start_ts f; start_ts=$(_date_parse "$start")
+    [ "$start_ts" -gt 0 ] || return 1
+    # The log first, then the archives: rotation appends to an archive before it
+    # takes the events out of the log, so none is missed; sort -u drops the
+    # ones seen twice.
+    local -a files
+    files=("$LOGFILE")
+    for f in "$LOGDIR"/activity-*.jsonl; do
+        [ -f "$f" ] || continue
+        _mtime_v "$f"; [ "$_V" -ge "$start_ts" ] && files[${#files[@]}]="$f"
+    done
+    first=$( for f in "$LOGDIR"/activity-*.jsonl "$LOGFILE"; do
+                 [ -f "$f" ] && grep -a -m 1 '^{"t":' "$f"
+             done | cut -c 6-15 | sort | head -n 1 )
+    local rows
+    rows=$(set -o pipefail
+        cat "${files[@]}" | { grep -a '^{"t":' || true; } | sort -u \
+        | jq -nRr --argjson from "$start_ts" --argjson to "$today_ts" --argjson pause "$PAUSE_THRESHOLD" '
+            reduce (inputs | fromjson? | select(.t >= $from and .t < $to)) as $e
+              ({prev: null, day: null, wait: [], sum: {}};
+               ($e.t | strflocaltime("%Y-%m-%d")) as $d
+               | if .day != $d then .wait = [] | .prev = null else . end
+               # a wait ended by a message nobody typed is yours only when you
+               # write within $pause of its start (mark_alone)
+               | if $e.e == "prompt" then
+                   reduce .wait[] as $w (.;
+                     if $e.t - $w.t <= $pause then .sum[$w.k] += $w.g else . end)
+                   | .wait = []
+                 else . end
+               | .prev as $p
+               | if $p != null and $e.t > $p.t then
+                   ($e.t - $p.t) as $g | ($d + "\t" + $p.p) as $k
+                   | if ($p.e == "response" or $p.e == "start") then
+                       if $g > $pause then .
+                       elif $e.e == "auto" then .wait += [{t: $p.t, k: $k, g: $g}]
+                       else .sum[$k] += $g end
+                     else .sum[$k] += $g end
+                 else . end
+               | .prev = $e | .day = $d)
+            | .sum | to_entries[]
+            | (.key | split("\t")) as $k | "\($k[0])\t\(.value)\t\($k[1])"
+        ') || return 1
+    { printf 'v1 %s %s %s %s\n' "$today" "$need" "$PAUSE_THRESHOLD" "${first:-0}"
+      [ -n "$keep" ] && printf '%s\n' "$keep"
+      [ -n "$rows" ] && printf '%s\n' "$rows"
+      :
+    } > "${cache}.$$" && mv "${cache}.$$" "$cache"
+}
+
+# Sets _WEEK and _MONTH: the project's time this week (from Monday) and this
+# month, today included. "…" while the past days are being summed, "≥" in front
+# where the oldest data on file is younger than the start of the period.
+_period_totals_v() { # root, fold, today's seconds, today's midnight, now
+    local root="$1" fold="$2" today_secs="$3" today_ts="$4" now="$5"
+    local today monday month need dow cache="${LOGDIR}/.days_cache"
+    today=$(_date_at $(( today_ts + 43200 )) %Y-%m-%d)
+    dow=$(_date_at $(( today_ts + 43200 )) %u)
+    monday=$(_date_at $(( today_ts + 43200 - (dow - 1) * 86400 )) %Y-%m-%d)
+    month="${today%??}01"
+    need="$monday"; [[ "$month" < "$need" ]] && need="$month"
+    local v built from pause first
+    _WEEK="…" _MONTH="…"
+    if ! { [ -f "$cache" ] && read -r v built from pause first < "$cache" \
+           && [ "$v" = v1 ] && [ "$built" = "$today" ] && [ "$pause" = "$PAUSE_THRESHOLD" ] \
+           && ! [[ "$from" > "$need" ]]; }; then
+        # at most one build a minute, so a failing one cannot pile up
+        _mtime_v "${cache}.try"
+        if [ $(( now - _V )) -ge 60 ]; then
+            touch "${cache}.try" 2>/dev/null
+            ( _days_build "$today" "$today_ts" "$need" "$cache" ) >/dev/null 2>&1 </dev/null &
+        fi
+        return
+    fi
+    local w m
+    read -r w m <<< "$(CW_ROOT="$root" awk -F '\t' -v fold="$fold" -v week="$monday" -v month="$month" '
+        NR > 1 && ($3 == ENVIRON["CW_ROOT"] || (fold == "true" && index($3, ENVIRON["CW_ROOT"] "/") == 1)) {
+            if ($1 >= week) w += $2
+            if ($1 >= month) m += $2
+        }
+        END { printf "%d %d\n", w, m }' "$cache")"
+    _fmt_short_v $(( ${w:-0} + today_secs )); _WEEK="$_V"
+    _fmt_short_v $(( ${m:-0} + today_secs )); _MONTH="$_V"
+    [ "${first:-0}" -ge "$(_date_parse "$monday")" ] && _WEEK="≥$_WEEK"
+    [ "${first:-0}" -ge "$(_date_parse "$month")" ] && _MONTH="≥$_MONTH"
+    return 0
+}
+
+# ============================================================
 # Statusline
 # ============================================================
 
@@ -1703,6 +1808,12 @@ mode_statusline() {
     _fmt_short_v "$project_total_active"; tok_project_total="$_V"
     _fmt_short_v "${total_claude_active:-0}"; local tok_total_claude="$_V"
     _fmt_short_v "${total_you_active:-0}"; local tok_total_you="$_V"
+    # only when a line shows them: otherwise they cost nothing
+    local tok_week_project="" tok_month_project=""
+    if [[ "$all_formats" == *"{week_project}"* || "$all_formats" == *"{month_project}"* ]]; then
+        _period_totals_v "$_proot" "$_pfold" "${today_project_active:-0}" "$today_start" "$now"
+        tok_week_project="$_WEEK" tok_month_project="$_MONTH"
+    fi
     # $project is already the anchored root (jq echoes back $proot), so only the
     # shortening is left — anchoring it twice would be the same work, and going
     # through _project_label_v here would let the label drift from the key the
@@ -3283,8 +3394,8 @@ mode_statusline() {
     # Token arrays (constant per statusline refresh, shared by all groups)
     local -a _atokens=( '{session}' '{session_wall}' '{today}' '{today_wall}' '{today_start}' '{today_now}' '{today_project}' '{today_claude}' '{today_you}' '{project_total}' '{total_claude}' '{total_you}' '{project}' '{branch}' '{status}' '{git}' '{timeline}' )
     local -a _avalues=( "$tok_session" "$tok_session_wall" "$tok_today" "$tok_today_wall" "$tok_today_start" "$tok_today_now" "$tok_today_project" "$tok_today_claude" "$tok_today_you" "$tok_project_total" "$tok_total_claude" "$tok_total_you" "$tok_project" "$tok_branch" "$tok_status" "$tok_git" "$tok_timeline" )
-    local -a opt_tokens=( '{last_break}' '{since_break}' '{rate_5h}' '{rate_5h_reset}' '{rate_5h_proj}' '{rate_7d}' '{rate_7d_reset}' '{rate_7d_day}' '{rate_7d_proj}' '{rate_7d_scoped_name}' '{rate_7d_scoped_proj}' '{rate_7d_scoped}' '{context}' '{cold}' '{compacted}' '{cost_budget}' '{cost}' '{model}' '{session_name}' '{effort}' '{peer_name}' '{agents}' '{attention}' )
-    local -a opt_values=( "$tok_last_break" "$tok_since_break" "$tok_rate_5h" "$tok_rate_5h_reset" "$tok_rate_5h_proj" "$tok_rate_7d" "$tok_rate_7d_reset" "$tok_rate_7d_day" "$tok_rate_7d_proj" "$tok_rate_7d_scoped_name" "$tok_rate_7d_scoped_proj" "$tok_rate_7d_scoped" "$tok_context" "$tok_cold" "$tok_compacted" "$tok_cost_budget" "$tok_cost" "$tok_model" "$tok_session_name" "$tok_effort" "$tok_peer_name" "$tok_agents" "$tok_attention" )
+    local -a opt_tokens=( '{last_break}' '{since_break}' '{rate_5h}' '{rate_5h_reset}' '{rate_5h_proj}' '{rate_7d}' '{rate_7d_reset}' '{rate_7d_day}' '{rate_7d_proj}' '{rate_7d_scoped_name}' '{rate_7d_scoped_proj}' '{rate_7d_scoped}' '{context}' '{cold}' '{compacted}' '{cost_budget}' '{cost}' '{model}' '{session_name}' '{effort}' '{peer_name}' '{agents}' '{attention}' '{week_project}' '{month_project}' )
+    local -a opt_values=( "$tok_last_break" "$tok_since_break" "$tok_rate_5h" "$tok_rate_5h_reset" "$tok_rate_5h_proj" "$tok_rate_7d" "$tok_rate_7d_reset" "$tok_rate_7d_day" "$tok_rate_7d_proj" "$tok_rate_7d_scoped_name" "$tok_rate_7d_scoped_proj" "$tok_rate_7d_scoped" "$tok_context" "$tok_cold" "$tok_compacted" "$tok_cost_budget" "$tok_cost" "$tok_model" "$tok_session_name" "$tok_effort" "$tok_peer_name" "$tok_agents" "$tok_attention" "$tok_week_project" "$tok_month_project" )
 
     # Substitute all tokens in a group template.
     # Variable-setting: sets _SUBST_NONEMPTY (0/1) and _SUBST_RESULT
@@ -4311,6 +4422,8 @@ Statusline token reference:
     total 8h30m    all-time total for this project
     🤖 total       all-time Claude work for this project
     👤 total       all-time your work for this project
+    {week_project} {month_project}   this week (from Monday) and this month for
+                   this project, today included (not in any default group)
     08:22 ▄▂  █▅ 17:30  day timeline (height = 5h limit used, gray = without you, gap = nothing) between today's
                    first event and the {today_now} render stamp
     17:30          clock time at the last statusline render — the staleness

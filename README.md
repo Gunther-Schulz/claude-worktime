@@ -74,6 +74,12 @@ Total productive time, split into Claude's work and yours. Scoped to the current
 
 A time of 100 hours or more is shown without its minutes (`132h`); the reports keep them.
 
+#### Week and month
+
+`{week_project}` and `{month_project}` are in no default group; put them into one of yours, for example `GROUP_TOTAL="week {week_project} · month {month_project} · total {project_total}"`. Both use local time, include today and count by the rule of the total. The days before today are summed once, in the background, and kept in `.days_cache` (delete it to have it summed again); until that is done, at the first draw of a day, they show `…`.
+
+A day is summed from its stored events, so the figures reach back as far as the daily archives do (`ARCHIVE_RETAIN_DAYS`, 730 days). A day without work counts nothing. Where the oldest event on file is younger than the start of the week or month (a new installation, a short retention), the figure is shown with `≥`. An archive deleted from the middle is not noticed. Each day is summed by itself: a turn that runs over midnight loses the one stretch across it.
+
 #### The two clocks
 
 `🤖` behind **today** answers "how long was Claude at work on this project": the time in which at least one of its sessions was in a turn, sessions running side by side counted once, whatever sessions of other projects did meanwhile. A stretch counts while the session gives a sign of life at least every `PAUSE_THRESHOLD` (15 minutes): a short wait for a permission counts as work, a turn left standing for hours does not, and neither does one single tool that runs silently for longer than that.
@@ -239,6 +245,8 @@ A commented-out template with all options is created on install.
 | `{today_project}` | Today's total for current project (Claude + You) |
 | `{today_claude}` | Time today in which at least one session of the current project was at work; sessions side by side count once. See [the two clocks](#the-two-clocks) |
 | `{today_you}` | Today's your active time for current project |
+| `{week_project}` | This week (from Monday) for the current project, today included; see [week and month](#week-and-month) |
+| `{month_project}` | This calendar month for the current project, today included |
 | `{project_total}` | All-time total for current project |
 | `{total_claude}` | All-time Claude work time for current project |
 | `{total_you}` | All-time your active time for current project |
