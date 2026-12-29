@@ -258,7 +258,7 @@ A commented-out template with all options is created on install.
 |-------|-------------|
 | `{rate_5h}` | 5h rate limit usage (e.g. `30%`); the `⧗` label lives in `GROUP_RATE_5H` |
 | `{rate_5h_reset}` | Time until 5h window resets |
-| `{rate_5h_proj}` | Projected 5h usage at reset (yellow ≥90%, red ≥100%); `↘` or `↗` instead of `→` when the last 30 minutes were much slower or faster (`RATE_5H_TREND_POINTS`) |
+| `{rate_5h_proj}` | Projected 5h usage at reset (yellow ≥90%, red ≥100%); `↘` or `↗` instead of `→` when the last 30 minutes were much slower or faster (`RATE_5H_TREND_POINTS`). Where the input holds a window that has ended (an idle session), the running one is shown from the figures on file, or nothing |
 | `{rate_7d}` | 7-day rate limit usage |
 | `{rate_7d_reset}` | Time until 7d window resets |
 | `{rate_7d_day}` | Reset weekday (e.g. `Sat`), in the last 24 hours its clock time (`15:00`) |

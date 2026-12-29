@@ -1818,6 +1818,25 @@ mode_statusline() {
         [ -n "$mdl" ] && printf '%s\n' "$mdl" > "${LOGDIR}/.current_model" 2>/dev/null
         [ "$eff" = "_" ] && eff=""
         [ -n "$eff" ] && tok_effort="$eff"
+
+        # An idle session is handed old figures: a 5h window that has ended
+        # would read as one that still runs. Take the running one the other
+        # sessions filed in .rate_5h_rises; with none on file, show nothing.
+        # (d5h is what is shown; the records keep what the input said)
+        local d5h="$r5h" d5h_reset="$r5h_reset"
+        if [ -n "$r5h_reset" ] && [ "$r5h_reset" -le "$now" ] 2>/dev/null; then
+            local _i _new=0 _top=""
+            for (( _i = 0; _i < ${#_rise_t[@]}; _i++ )); do
+                [ "${_rise_r[_i]}" -gt "$now" ] && [ $(( _rise_r[_i] - now )) -le 18600 ] \
+                    && [ "${_rise_r[_i]}" -gt "$_new" ] && _new=${_rise_r[_i]}
+            done
+            for (( _i = 0; _i < ${#_rise_t[@]}; _i++ )); do
+                [ "$_new" -gt 0 ] && [ $(( _new - _rise_r[_i] )) -lt 600 ] \
+                    && [ "${_rise_u[_i]}" -gt "${_top:--1}" ] && _top=${_rise_u[_i]}
+            done
+            d5h="$_top" d5h_reset=""
+            [ -n "$_top" ] && d5h_reset="$_new"
+        fi
         [ "$tp_path" = "_" ] && tp_path=""
 
         # {compacted}: how long ago this session was last compacted.
@@ -1927,14 +1946,14 @@ mode_statusline() {
             fi
         fi
 
-        if [ -n "$r5h" ]; then
+        if [ -n "$d5h" ]; then
             # Just the percentage — the ⧗ hourglass label lives in
             # GROUP_RATE_5H (like ➐ for 7d), not baked into the token, so a
             # near-empty limit still reads plainly and the glyph never
             # depends on the value.
-            tok_rate_5h="${r5h%%.*}%"
+            tok_rate_5h="${d5h%%.*}%"
         fi
-        if [ -n "$r5h_reset" ]; then _fmt_short_v $(( r5h_reset - now )); tok_rate_5h_reset="$_V"; fi
+        if [ -n "$d5h_reset" ]; then _fmt_short_v $(( d5h_reset - now )); tok_rate_5h_reset="$_V"; fi
         [ -n "$r7d" ] && tok_rate_7d="${r7d%%.*}%"
         if [ -n "$r7d_reset" ]; then _fmt_short_v $(( r7d_reset - now )); tok_rate_7d_reset="$_V"; fi
         if [ -n "$r7d_reset" ]; then
@@ -2083,9 +2102,9 @@ mode_statusline() {
             if [ "$d" -le "-${RATE_5H_TREND_POINTS:-25}" ]; then _V="↘"
             elif [ "$d" -ge "${RATE_5H_TREND_POINTS:-25}" ]; then _V="↗"; fi
         }
-        if [ -n "$r5h" ] && [ -n "$r5h_reset" ]; then
-            _project_rate_v "$r5h" "$r5h_reset" 18000; tok_rate_5h_proj="$_V"
-            _trend_5h_v "$r5h" "$r5h_reset"; tok_rate_5h_proj="${tok_rate_5h_proj/→/$_V}"
+        if [ -n "$d5h" ] && [ -n "$d5h_reset" ]; then
+            _project_rate_v "$d5h" "$d5h_reset" 18000; tok_rate_5h_proj="$_V"
+            _trend_5h_v "$d5h" "$d5h_reset"; tok_rate_5h_proj="${tok_rate_5h_proj/→/$_V}"
         fi
         # 7d projection: pure bash integer math
         if [ -n "$r7d" ] && [ -n "$r7d_reset" ]; then
