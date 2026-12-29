@@ -523,11 +523,14 @@ def split_by_project($pause):
 # active_in, what other sessions or other projects log meanwhile takes nothing
 # away, so the figures of several projects can add up to more than the clock.
 # Input: events sorted by time.
-def claude_at_work($root; $fold):
+# Only a stretch of at most $pause counts, a sign of life at least that often:
+# an interrupted turn logs no response, and a session left inside a tool says
+# nothing for hours; read by itself, either would count as work.
+def claude_at_work($pause; $root; $fold):
   [ group_by(.s)[] | . as $a | range(1; length) as $i
     | $a[$i-1] as $p | $a[$i] as $q
     | select($p.e != "response" and $p.e != "start" and $q.e != "start"
-             and $q.t > $p.t and ($p | in_project($root; $fold)))
+             and $q.t > $p.t and $q.t - $p.t <= $pause and ($p | in_project($root; $fold)))
     | [$p.t, $q.t] ]
   | sort
   | reduce .[] as $iv ({sum: 0, end: 0};
@@ -1558,7 +1561,7 @@ mode_statusline() {
             today_first_t: (\$today | if length > 0 then .[0].t else 0 end),
             today_active: (\$today | calc_active(\$pause)),
             today_project_active: \$tp.active,
-            today_project_split: {claude: (\$today | claude_at_work(\$proot; \$pfold)), user: \$tp.user},
+            today_project_split: {claude: (\$today | claude_at_work(\$pause; \$proot; \$pfold)), user: \$tp.user},
             project_total_active: (\$tot.active + ([\$sums[] | .active] | add // 0)),
             project_total_split: {
                 claude: (\$tot.claude + ([\$sums[] | .claude // 0] | add // 0)),

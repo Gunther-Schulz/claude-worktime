@@ -23,15 +23,18 @@ check() { # name, expected
 }
 # one hour of work in a, while b calls a tool every minute
 ev 1 a s1 prompt
+i=1; while [ $i -le 5 ]; do ev $(( i * 600 + 1 )) a s1 tool_end; i=$(( i + 1 )); done
 i=0; while [ $i -lt 60 ]; do ev $(( i * 60 + 2 )) b s2 tool_start; i=$(( i + 1 )); done
 ev 3601 a s1 response
 check "another project's sessions take nothing away" 1h00m
 # two sessions of a side by side, half overlapping, then one after the other
-ev 1801 a s3 prompt; ev 5401 a s3 response
+i=1801; ev $i a s3 prompt; while [ $i -lt 4801 ]; do i=$(( i + 600 )); ev $i a s3 tool_end; done; ev 5401 a s3 response
 check "side by side counts once" 1h30m
 ev 9000 a s1 prompt; ev 9600 a s1 response
 check "stretches apart add up, the wait between them does not count" 1h40m
 ev 20000 a s1 prompt; ev 20600 a s1 response
 ev 30000 a s4 tool_start; ev 39000 a s4 start
 check "a turn that never ended does not run into the next start" 1h50m
+ev 40000 a s5 tool_start; ev 45000 a s5 prompt
+check "hours without a sign of life are not work" 1h50m
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }

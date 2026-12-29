@@ -74,7 +74,7 @@ Total productive time, split into Claude's work and yours. Scoped to the current
 
 #### The two clocks
 
-`🤖` behind **today** answers "how long was Claude at work on this project": the time in which at least one of its sessions was in a turn, sessions running side by side counted once, whatever sessions of other projects did meanwhile. Waiting for a permission inside a turn counts as work.
+`🤖` behind **today** answers "how long was Claude at work on this project": the time in which at least one of its sessions was in a turn, sessions running side by side counted once, whatever sessions of other projects did meanwhile. A stretch counts while the session gives a sign of life at least every `PAUSE_THRESHOLD` (15 minutes): a short wait for a permission counts as work, a turn left standing for hours does not, and neither does one single tool that runs silently for longer than that.
 
 Everything else (`today` itself, `👤`, `total` and its parts, `--summary`, `--breakdown` and the other reports) runs on **one shared clock**: each stretch of time goes to the project of the last event, whoever caused it, so all projects together never exceed the time that passed. So `today` is **not** `🤖` + `👤` as soon as sessions run side by side: `🤖` can be larger than `today`, a part of `👤` can fall into time in which a session was still working, and today's `🤖` can exceed `{total_claude}`. With one session at a time the figures agree.
 
