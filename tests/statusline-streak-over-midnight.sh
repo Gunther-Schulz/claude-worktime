@@ -27,14 +27,24 @@ ev() { printf '{"t":%d,"p":"/tmp","s":"s","e":"%s"}\n' "$(( mid + $1 ))" "$2"; }
 # one prompt and response every five minutes, from a given point to another
 work() { local t=$1; while [ "$t" -lt "$2" ]; do ev "$t" prompt; ev $(( t + 240 )) response; t=$(( t + 300 )); done; }
 line() { printf '{"session_id":"s","cwd":"/tmp"}\n' | PATH="$TMP/bin:$PATH" "$SCRIPT" --statusline 2>/dev/null | grep -oE 's=[^0-9]*[0-9hm]+' | grep -oE '[0-9hm]+$'; }
+# the day before is read once and kept; a test that rewrites it starts anew
+anew() { rm -f "$TMP/data/.streak"; }
 fails=0
 ok() { if [ "$2" = "$3" ]; then echo "PASS: $1"; else echo "FAIL: $1: got '$2', expected '$3'"; fails=$((fails + 1)); fi; }
 work -10800 540 > "$TMP/data/activity.jsonl"
 ok "three hours without a break, one log" "$(line)" "3h09m"
-work -10800 0 > "$TMP/data/activity-2000-01-01.jsonl"; work 0 540 > "$TMP/data/activity.jsonl"
+anew; work -10800 0 > "$TMP/data/activity-2000-01-01.jsonl"; work 0 540 > "$TMP/data/activity.jsonl"
 ok "the day before already archived" "$(line)" "3h09m"
-{ work -10800 -7200; work -3600 0; } > "$TMP/data/activity-2000-01-01.jsonl"
+anew; { work -10800 -7200; work -3600 0; } > "$TMP/data/activity-2000-01-01.jsonl"
 ok "a break before midnight ends the streak there" "$(line)" "1h09m"
-work -10800 -3600 > "$TMP/data/activity-2000-01-01.jsonl"
+anew; work -10800 -3600 > "$TMP/data/activity-2000-01-01.jsonl"
 ok "a break over midnight: only what came after" "$(line)" "9m"
+# what is kept gives the figures a fresh reading gives, as the day goes on
+anew; work -10800 0 > "$TMP/data/activity-2000-01-01.jsonl"; : > "$TMP/data/activity.jsonl"
+ev 30 tool_end > "$TMP/data/activity.jsonl"
+for step in "tool_end 90" "prompt 200" "response 440" "prompt 500"; do
+  ev "${step#* }" "${step% *}" >> "$TMP/data/activity.jsonl"
+  kept=$(line); anew; ok "kept and read anew agree after a $step" "$kept" "$(line)"
+  line >/dev/null
+done
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }

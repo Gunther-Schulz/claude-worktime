@@ -524,38 +524,42 @@ def active_by_project($pause):
 # The reports and {today} stay on the shared clock (split_by_project), where
 # every stretch goes to one project only.
 
-# input: events sorted by time -> [{p, k: "c" or "u", s, e}]
-def stretches($pause):
+# input: events sorted by time -> [[from, to, "c" or "u", path]]. keep picks the
+# paths wanted; it is applied here, so that nothing is built for the others.
+def stretches($pause; keep):
   (mark_alone($pause) as $a
    | [ range(1; $a|length) as $i | $a[$i-1] as $p
-       | select($a[$i].t > $p.t and is_user_turn($a; $i) and (is_idle($a; $i; $pause) | not))
-       | {p: $p.p, k: "u", s: $p.t, e: $a[$i].t} ])
-  + [ group_by(.s)[] | . as $a | range(1; length) as $i
-      | $a[$i-1] as $p | $a[$i] as $q
-      | select($p.e != "response" and $p.e != "start" and $q.e != "start"
+       | select(($p.e == "response" or $p.e == "start") and ($p | keep)
+                and $a[$i].t > $p.t and (is_idle($a; $i; $pause) | not))
+       | [$p.t, $a[$i].t, "u", $p.p] ])
+  # each event with the one before it of its session, in one pass
+  + [ foreach .[] as $q ({last: {}};
+        .p = .last[$q.s // ""] | .last[$q.s // ""] = $q; .p as $p
+      | select($p != null and $p.e != "response" and $p.e != "start" and $q.e != "start" and ($p | keep)
                and $q.t > $p.t
                and ($q.t - $p.t <= $pause or $q.e == "tool_end" or $q.e == "response"))
-      | {p: $p.p, k: "c", s: $p.t, e: $q.t} ];
-def covered:
-  map([.s, .e]) | sort
-  | reduce .[] as $iv ({sum: 0, end: 0};
+      | [$p.t, $q.t, "c", $p.p]) ];
+# seconds covered by stretches sorted by their start
+def union:
+  reduce .[] as $iv ({sum: 0, end: 0};
       if $iv[1] > .end
       then .sum += $iv[1] - ([$iv[0], .end] | max) | .end = $iv[1]
       else . end)
   | .sum;
 def figures:
-  {claude: map(select(.k == "c")) | covered,
-   user: map(select(.k == "u")) | covered,
-   active: covered};
+  sort
+  | {claude: (map(select(.[2] == "c")) | union),
+     user: (map(select(.[2] == "u")) | union),
+     active: union};
 def project_figures($pause; $root; $fold):
-  [ stretches($pause)[] | select(in_project($root; $fold)) ] | figures;
+  stretches($pause; in_project($root; $fold)) | figures;
 # What rotation and the week keep, one {p, claude, user, active} per path. The
 # paths of one repository ($groups: path -> root) are counted one after the
 # other, the root first, each with what it ADDS to those before: their sum is
 # the time of the repository, overlapping time once.
 def split_rule($pause; $groups):
   . as $a
-  | (stretches($pause) | group_by(.p // "") | map({key: (.[0].p // ""), value: .}) | from_entries) as $by
+  | (stretches($pause; true) | group_by(.[3] // "") | map({key: (.[0][3] // ""), value: .}) | from_entries) as $by
   | [ $a[] | .p // "" ] | unique | group_by($groups[.] // .)[]
   | ($groups[.[0]] // .[0]) as $root
   | foreach sort_by(. != $root, .)[] as $p
@@ -1752,28 +1756,30 @@ mode_statusline() {
         ${JQ_CALC}
         . as \$raw
         | [.[] | select((.type // null) == null)] as \$all
-        | (\$all | map(select(.s == \$sid)) | sort_by(.t)) as \$session
-        | (\$all | map(select(.t >= \$since)) | sort_by(.t)) as \$today
         | (\$all | sort_by(.t)) as \$stream
+        | (\$stream | map(select(.s == \$sid))) as \$session
+        | (\$stream | map(select(.t >= \$since))) as \$today
         | (\$today | project_figures(\$pause; \$proot; \$pfold)) as \$tp
         # after a rotation the log holds today only: then the two are the same
         | (if (\$stream | length) == (\$today | length) then \$tp
            else (\$stream | project_figures(\$pause; \$proot; \$pfold)) end) as \$tot
         | [\$raw[] | select(.type == \"summary\") | select(in_project(\$proot; \$pfold))] as \$sums
         | (\$today | away_spans(\$pause; \$credit)) as \$away
+        | (\$today | calc_active(\$pause)) as \$tact
         | {
             session_active: (\$session | calc_active(\$pause)),
             first_t: (\$session | if length > 0 then .[0].t else 0 end),
             last_break: (\$away | if length > 0 then last | (.to_t - .from_t) else 0 end),
             since_break: (if (\$away | length) > 0 then \$today[\$away[-1].return_idx:] | calc_active(\$pause)
-                  else \$today | calc_active(\$pause) end),
+                  else \$tact end),
             # no break yet, and the day began soon enough after midnight that the
             # streak may have begun before it
             streak_open: ((\$away | length) == 0 and (\$today | length) > 0 and (\$today[0].t - \$since) <= (\$pause + \$credit)),
+            first_prompt_t: (first(\$today[] | select(.e == \"prompt\" or .e == \"start\") | .t) // 0),
             project: \$proot,
             branch: (\$session | [.[] | select(in_project(\$proot; \$pfold)) | .b // empty] | if length > 0 then last else \"\" end),
             today_first_t: (\$today | if length > 0 then .[0].t else 0 end),
-            today_active: (\$today | calc_active(\$pause)),
+            today_active: \$tact,
             today_project_active: \$tp.active,
             today_project_split: {claude: \$tp.claude, user: \$tp.user},
             project_total_active: (\$tot.active + ([\$sums[] | .active] | add // 0)),
@@ -1805,7 +1811,7 @@ mode_statusline() {
                 ] | join(\"\")
               else \"\" end)
         }
-        | [.session_active, .first_t, .last_break, .since_break, .project, .branch, .today_first_t, .today_active, .today_project_active, .project_total_active, .today_project_split.claude, .today_project_split.user, .project_total_split.claude, .project_total_split.user, .timeline, .streak_open]
+        | [.session_active, .first_t, .last_break, .since_break, .project, .branch, .today_first_t, .today_active, .today_project_active, .project_total_active, .today_project_split.claude, .today_project_split.user, .project_total_split.claude, .project_total_split.user, .timeline, .streak_open, .first_prompt_t]
         | map(. // \"\" | tostring) | join(\"\\u001e\")
     "
     local all_formats=""
@@ -1855,22 +1861,32 @@ mode_statusline() {
     [ -z "$all_info" ] && { printf '%s' "${COLOR_NORMAL}⏱ --${COLOR_DEFAULT}"; return; }
 
     local session_active session_first last_break since_break project branch today_first today_active today_project_active project_total_active today_claude_active today_you_active total_claude_active total_you_active tok_timeline
-    IFS=$'\x1e' read -r session_active session_first last_break since_break project branch today_first today_active today_project_active project_total_active today_claude_active today_you_active total_claude_active total_you_active tok_timeline streak_open <<< "$all_info"
+    IFS=$'\x1e' read -r session_active session_first last_break since_break project branch today_first today_active today_project_active project_total_active today_claude_active today_you_active total_claude_active total_you_active tok_timeline streak_open first_prompt <<< "$all_info"
 
     # {since_break} runs over midnight: with no break yet today, look at the day
-    # before too, in the log or in the newest archive rotation moved it to.
+    # before too, in the log or in the newest archive rotation moved it to. What
+    # that day adds to today's figure changes only when today's first prompt
+    # arrives, so it is read once and kept in .streak.
     if [ "$streak_open" = true ]; then
-        local _sb_file _sb_prev=""
-        for _sb_file in "$LOGDIR"/activity-*.jsonl; do [ -f "$_sb_file" ] && _sb_prev="$_sb_file"; done
-        local _sb
-        _sb=$(cat ${_sb_prev:+"$_sb_prev"} "$LOGFILE" 2>/dev/null | grep -a -v '^{"type":' \
-            | jq -Rc 'fromjson? // empty' 2>/dev/null \
-            | jq -sr "${_jq_args[@]}" "${JQ_CALC}
-                [.[] | select((.type // null) == null and .t >= \$since - 86400)] | sort_by(.t)
-                | . as \$all | away_spans(\$pause; \$credit) as \$away
-                | (if (\$away | length) > 0 then \$all[\$away[-1].return_idx:] else \$all end)
-                | calc_active(\$pause)" 2>/dev/null)
-        [ -n "$_sb" ] && since_break="$_sb"
+        local _sb_key="$today_start $PAUSE_THRESHOLD $_credit ${first_prompt:-0}"
+        local _sb_carry="" _k1 _k2 _k3 _k4 _k5
+        if [ -f "${LOGDIR}/.streak" ] && read -r _k1 _k2 _k3 _k4 _k5 < "${LOGDIR}/.streak" \
+           && [ "$_k1 $_k2 $_k3 $_k4" = "$_sb_key" ]; then
+            _sb_carry=$_k5
+        else
+            local _sb_file _sb_prev=""
+            for _sb_file in "$LOGDIR"/activity-*.jsonl; do [ -f "$_sb_file" ] && _sb_prev="$_sb_file"; done
+            _sb_carry=$(cat ${_sb_prev:+"$_sb_prev"} "$LOGFILE" 2>/dev/null | grep -a -v '^{"type":' \
+                | jq -Rc 'fromjson? // empty' 2>/dev/null \
+                | jq -sr "${_jq_args[@]}" "${JQ_CALC}
+                    [.[] | select((.type // null) == null and .t >= \$since - 86400)] | sort_by(.t)
+                    | . as \$all | away_spans(\$pause; \$credit) as \$away
+                    | ((if (\$away | length) > 0 then \$all[\$away[-1].return_idx:] else \$all end)
+                       | calc_active(\$pause))
+                      - (\$all | map(select(.t >= \$since)) | calc_active(\$pause))" 2>/dev/null)
+            [ -n "$_sb_carry" ] && printf '%s %s\n' "$_sb_key" "$_sb_carry" > "${LOGDIR}/.streak" 2>/dev/null
+        fi
+        [ -n "$_sb_carry" ] && since_break=$(( since_break + _sb_carry ))
     fi
 
     local session_wall=$(( now - ${session_first:-$now} ))
