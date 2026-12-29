@@ -72,6 +72,8 @@ my-org/my-project (main ✓) · ⏱  today 2h32m 🤖55m 👤1h37m · total 12h3
 ```
 Total productive time, split into Claude's work and yours. Scoped to the current project.
 
+A time of 100 hours or more is shown without its minutes (`132h`); the reports keep them.
+
 #### The two clocks
 
 `🤖` behind **today** answers "how long was Claude at work on this project": the time in which at least one of its sessions was in a turn, sessions running side by side counted once, whatever sessions of other projects did meanwhile. A stretch counts while the session gives a sign of life at least every `PAUSE_THRESHOLD` (15 minutes): a short wait for a permission counts as work, a turn left standing for hours does not, and neither does one single tool that runs silently for longer than that.

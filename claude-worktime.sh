@@ -1075,7 +1075,10 @@ _clip_v() {
 _fmt_short_v() {
     local s=${1:-0}
     local h=$((s / 3600)) m=$(( (s % 3600) / 60 ))
-    if [ "$h" -gt 0 ]; then
+    # from 100 hours on the minutes say nothing: "132h" (status line only)
+    if [ "$h" -ge 100 ]; then
+        _V="${h}h"
+    elif [ "$h" -gt 0 ]; then
         [ "$m" -lt 10 ] && _V="${h}h0${m}m" || _V="${h}h${m}m"
     else
         _V="${m}m"
