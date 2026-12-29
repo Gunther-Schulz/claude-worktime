@@ -27,6 +27,17 @@ hand for the same reason.
 
 ## Ready
 
+- **One torn line in the log makes each draw two to three times slower** until
+  the next rotation or `--repair`: the direct `jq` read fails and the tolerant
+  one runs after it, two extra processes over the whole log. Done when a draw on
+  a log with one torn line costs about what it costs on a clean one.
+
+- **A turn that was interrupted counts as work until the session's next event.**
+  An interrupted turn logs no `response`; if the next event is a prompt hours
+  later, `{today_claude}` (and the shared clock, when no other session logged)
+  counts the whole stretch. Missing: how often it happens, and a signal in the
+  hooks that tells an interrupted turn from a long tool.
+
 - **READY — `other` in the ledger is a RACED READ of the transcript, not a
   missing cause: every one of four measured events had a real
   `cache_miss_reason` sitting in its transcript.** Measured 2026-08-08
