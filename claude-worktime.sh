@@ -1566,6 +1566,71 @@ _path_groups() {
 }
 
 # ============================================================
+# Totals stored by an earlier version, summed anew once
+# ============================================================
+# Stored totals were counted on the shared clock; week, month and today count by
+# split_rule, so a week could be larger than the total beside it. Each rotation
+# left one archive and one set of totals under the same name (period): where the
+# archive is there, the period is summed anew from it. It is replaced only if the
+# old rule, run over that archive, gives what is stored, within 2 minutes or 2%:
+# then the archive is what the figure was made of. Every other period stays as it
+# is. The replaced records are kept in summaries-before-v2.jsonl. Runs in the
+# background under the rotation lock; nothing changes until the one swap at the
+# end.
+_resum_stored() {
+    local done_file="${LOGDIR}/.resummed"
+    _rotate_lock || return 0
+    local snap="${LOGFILE}.snap.$$" work="${LOGDIR}/.resum.$$" ok=true
+    if [ ! -f "$done_file" ] && _log_open_copy "$snap"; then
+        _resum_copy "$snap" "$work" || ok=false
+        $ok && printf '%s\n' "${_RESUM_RESULT}" > "$done_file"
+    fi
+    rm -f "$snap" "$work".* "${LOGFILE}.tmp.$$" 2>/dev/null
+    exec 8<&-
+    _rotate_unlock
+}
+
+_resum_copy() { # copy of the log, prefix for work files
+    local snap="$1" work="$2" period archive n=0 kept=0 groups
+    : > "$work.old"; : > "$work.new"
+    local periods
+    periods=$(_safe_log "$snap" | jq -r 'select(.type == "summary" and .v == null) | .period // empty' | sort -u) || return 1
+    while IFS= read -r period; do
+        [ -n "$period" ] || continue
+        case "$period" in *[!0-9W-]*) kept=$(( kept + 1 )); continue ;; esac
+        archive="${LOGDIR}/activity-${period}.jsonl"
+        if [ ! -f "$archive" ]; then kept=$(( kept + 1 )); continue; fi
+        # the period's stored records; one written by this version keeps it as it is
+        _safe_log "$snap" | jq -c --arg p "$period" 'select(.type == "summary" and .period == $p)' > "$work.have" || return 1
+        grep -q '"v":2' "$work.have" && continue
+        { grep -a '^{"t":' "$archive" || true; } | sort -u > "$work.events" || return 1
+        groups=$(jq -nRr 'inputs | fromjson? | .p // empty' "$work.events" | sort -u | _path_groups)
+        if jq -nRc --slurpfile have "$work.have" --arg period "$period" --argjson pause "$PAUSE_THRESHOLD" --argjson groups "${groups:-null}" "
+                ${JQ_CALC}
+                [inputs | fromjson?] | sort_by(.t)
+                | ([\$have[] | .active] | add // 0) as \$stored
+                | ([split_by_project(\$pause)[] | .active] | add // 0) as \$again
+                | if (\$again - \$stored | fabs) > ([120, \$stored / 50] | max)
+                    or (([\$have[] | .p] - [.[] | .p]) | length) > 0 then error(\"differs\") else . end
+                | split_rule(\$pause; \$groups // {})
+                | {type: \"summary\", p: .p, active: .active, claude: .claude, user: .user, period: \$period, v: 2}
+            " "$work.events" > "$work.one" 2>/dev/null && [ -s "$work.one" ]; then
+            cat "$work.one" >> "$work.new"
+            # the lines as they stand in the log, to take them out
+            { grep -a -F "\"period\":\"${period}\"" "$snap" || true; } | { grep -a '"type":"summary"' || true; } >> "$work.old"
+            n=$(( n + 1 ))
+        else
+            kept=$(( kept + 1 ))
+        fi
+    done <<< "$periods"
+    _RESUM_RESULT="summed anew: $n, kept as stored: $kept"
+    [ "$n" -gt 0 ] || return 0
+    cat "$work.old" >> "${LOGDIR}/summaries-before-v2.jsonl" || return 1
+    { cat "$work.new"; grep -a -v -x -F -f "$work.old" "$snap" || true; } > "${LOGFILE}.tmp.$$" || return 1
+    _log_swap "${LOGFILE}.tmp.$$"
+}
+
+# ============================================================
 # Week and month of a project ({week_project}, {month_project})
 # ============================================================
 # The days before today are summed once, per day and path, and kept in
@@ -1573,13 +1638,13 @@ _path_groups() {
 # rule of the total (split_rule), each day by itself as daily rotation
 # does it. Built in the background, never during a draw.
 #
-# .days_cache: "v2 <built on> <days from> <pause> <oldest event on file>", then
+# .days_cache: "v3 <built on> <days from> <pause> <oldest event on file>", then
 # one "day TAB seconds TAB path" per line.
 _days_build() { # today (date), its midnight, first day needed (date), cache
     local today="$1" today_ts="$2" need="$3" cache="$4" start="$3" keep="" first
     local v built from pause rest
     if [ -f "$cache" ] && read -r v built from pause rest < "$cache" \
-       && [ "$v" = v2 ] && [ "$pause" = "$PAUSE_THRESHOLD" ] && ! [[ "$from" > "$need" ]]; then
+       && [ "$v" = v3 ] && [ "$pause" = "$PAUSE_THRESHOLD" ] && ! [[ "$from" > "$need" ]]; then
         start="$built"
         keep=$(awk -F '\t' -v a="$need" -v b="$built" 'NR > 1 && $1 >= a && $1 < b' "$cache")
     fi
@@ -1610,7 +1675,7 @@ _days_build() { # today (date), its midnight, first day needed (date), cache
         | \"\(\$d)\t\(.active)\t\(.p)\"
     " "$events") || { rm -f "$events"; return 1; }
     rm -f "$events"
-    { printf 'v2 %s %s %s %s\n' "$today" "$need" "$PAUSE_THRESHOLD" "${first:-0}"
+    { printf 'v3 %s %s %s %s\n' "$today" "$need" "$PAUSE_THRESHOLD" "${first:-0}"
       [ -n "$keep" ] && printf '%s\n' "$keep"
       [ -n "$rows" ] && printf '%s\n' "$rows"
       :
@@ -1631,7 +1696,7 @@ _period_totals_v() { # root, fold, today's seconds, today's midnight, now
     local v built from pause first
     _WEEK="…" _MONTH="…"
     if ! { [ -f "$cache" ] && read -r v built from pause first < "$cache" \
-           && [ "$v" = v2 ] && [ "$built" = "$today" ] && [ "$pause" = "$PAUSE_THRESHOLD" ] \
+           && [ "$v" = v3 ] && [ "$built" = "$today" ] && [ "$pause" = "$PAUSE_THRESHOLD" ] \
            && ! [[ "$from" > "$need" ]]; }; then
         # at most one build a minute, so a failing one cannot pile up
         _mtime_v "${cache}.try"
@@ -1671,6 +1736,15 @@ mode_statusline() {
     local now=$(date +%s)
 
     local today_start; today_start=$(_today_start)
+
+    # once after an update; at most one try a minute
+    if [ ! -f "${LOGDIR}/.resummed" ] && [ -f "$LOGFILE" ]; then
+        _mtime_v "${LOGDIR}/.resummed.try"
+        if [ $(( now - _V )) -ge 60 ]; then
+            touch "${LOGDIR}/.resummed.try" 2>/dev/null
+            ( _resum_stored ) >/dev/null 2>&1 </dev/null &
+        fi
+    fi
 
     # Single jq call: compute session info + today + today_project + project_total
     local all_info
@@ -4030,7 +4104,8 @@ _do_rotate_copy() {
             active: .active,
             claude: .claude,
             user: .user,
-            period: \"$ROTATE_SUFFIX\"
+            period: \"$ROTATE_SUFFIX\",
+            v: 2
         }
     " 2>/dev/null) || summary_error="true"
 

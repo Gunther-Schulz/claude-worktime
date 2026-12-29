@@ -10,6 +10,7 @@ unset CLAUDE_SESSIONS_DIR CLAUDE_WORKTIME_CONFIG
 export CLAUDE_WORKTIME_DATA="$TMP/data" XDG_CONFIG_HOME="$TMP/config" CLAUDE_CONFIG_DIR="$TMP/claude"
 mkdir -p "$TMP/data" "$TMP/config/claude-worktime" "$TMP/claude" "$TMP/bin"
 now=$(date +%s)
+: > "$TMP/data/.resummed"   # the once-only summing of old totals is not the draw
 printf '%s\n' \
   '{"type":"cold","t":'"$now"',"s":"s","k":"pass","gap":1,"ctx":1,"cc":0,"cause":"x","mdl":"m"}' \
   '{"type":"cost","t":'"$now"',"p":"/tmp","s":"s","cost":1}' \

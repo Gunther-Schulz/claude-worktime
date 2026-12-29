@@ -35,7 +35,7 @@ work 2026-12-14 15 40 /w/other >> "$TMP/data/activity-2026-12-14.jsonl"
 work 2026-12-16 8 60 /w/a > "$TMP/data/activity.jsonl"
 conf() { printf '%s\n' 'AUTO_ROTATE=false' 'USAGE_FETCH_INTERVAL=0' 'STATUSLINE_1="X"' 'STATUSLINE_2=""' 'STATUSLINE_3=""' "GROUP_X=\"$1\"" > "$TMP/config/config.sh"; }
 line() { printf '{"session_id":"s","cwd":"/w/a"}\n' | PATH="$TMP/bin:$PATH" "$SCRIPT" --statusline 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | tr -d '\033'; }
-built() { local i=0; line >/dev/null; while ! grep -q '^v2 2026-12-16' "$TMP/data/.days_cache" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done; }
+built() { local i=0; line >/dev/null; while ! grep -q '^v3 2026-12-16' "$TMP/data/.days_cache" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done; }
 fails=0
 ok() { if [[ $2 == $3 ]]; then echo "PASS: $1"; else echo "FAIL: $1: got '$2', expected '$3'"; fails=$((fails + 1)); fi; }
 conf 't={project_total}'; line >/dev/null
@@ -49,6 +49,6 @@ ok "past days are kept, not read again" "$(line)" 'w=3h30m m=4h30m*'
 rm "$TMP/data/.days_cache" "$TMP/data/.days_cache.try" "$TMP/data/activity-2026-11-30.jsonl"; arch 2026-12-11 60; arch 2026-12-14 120; built
 ok "nothing on file from before the month: it is a lower bound" "$(line)" 'w=3h00m m=≥4h00m*'
 # the next day: yesterday is added to what is kept
-sed -i.bak '1s/^v2 2026-12-16/v2 2026-12-15/; /^2026-12-15/d' "$TMP/data/.days_cache"; rm "$TMP/data/.days_cache.try"; arch 2026-12-15 30; built
+sed -i.bak '1s/^v3 2026-12-16/v3 2026-12-15/; /^2026-12-15/d' "$TMP/data/.days_cache"; rm "$TMP/data/.days_cache.try"; arch 2026-12-15 30; built
 ok "a new day is added to what is kept" "$(line)" 'w=3h30m m=≥4h30m*'
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }
