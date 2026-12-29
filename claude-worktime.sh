@@ -1679,7 +1679,9 @@ mode_statusline() {
         | (\$all | map(select(.t >= \$since)) | sort_by(.t)) as \$today
         | (\$all | sort_by(.t)) as \$stream
         | (\$today | project_figures(\$pause; \$proot; \$pfold)) as \$tp
-        | (\$stream | project_figures(\$pause; \$proot; \$pfold)) as \$tot
+        # after a rotation the log holds today only: then the two are the same
+        | (if (\$stream | length) == (\$today | length) then \$tp
+           else (\$stream | project_figures(\$pause; \$proot; \$pfold)) end) as \$tot
         | [\$raw[] | select(.type == \"summary\") | select(in_project(\$proot; \$pfold))] as \$sums
         | (\$today | away_spans(\$pause; \$credit)) as \$away
         | {
