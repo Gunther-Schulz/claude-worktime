@@ -41,7 +41,7 @@
 #   claude-worktime --csv [--today]         # export as CSV
 #   claude-worktime --statusline            # compact for status bar (reads stdin)
 #   claude-worktime --rotate                # archive old entries
-#   claude-worktime --check                 # verify dependencies
+#   claude-worktime --check                 # verify dependencies and the settings file
 #   claude-worktime --debug                 # full diagnostic info
 #   claude-worktime --doctor                # verdicts over the ledger's own health
 #   claude-worktime --repair                # remove corrupt log lines
@@ -326,11 +326,91 @@ COLD_MIN_CTX=0            # optional cosmetic floor: hide rewrites whose prior
 COLD_FRESH_SECS=900      # the ❄ token shows in cyan for this long after a
                           # rewrite, then dims to gray so an old value recedes
 
-[ -f "$CONFIGFILE" ] && source "$CONFIGFILE"
+# --- Reading the settings file ----------------------------------------------
+# A slip in it must cost no more than the setting it stands in: the hooks read it
+# too, and a script that dies here records nothing, without a word. A sound file is
+# sourced as it is. If that ends the script, whatever the reason (a word that is no
+# command, an open quote, `exit`), the trap starts it again and the file is read
+# line by line: each NAME=value line that is sound by itself counts, the others
+# leave the default. If even that ends the script, the file is left out.
+# _CONFIG_FAULT says where: "line 12 (PAUSE_THRESHOLD)"; "" = no fault.
+_CONFIG_FAULT=""
+_config_fault() { _CONFIG_FAULT="${_CONFIG_FAULT:+$_CONFIG_FAULT, }$1"; }
+_config_again() {
+    exec 2>&7 7>&-
+    local next=lines; [ "$_config_how" = lines ] && next=skip
+    _CW_CONFIG_HOW=$next exec "${BASH:-bash}" "$0" ${_config_args[@]+"${_config_args[@]}"}
+}
+_config_lines() {
+    [ -r "$CONFIGFILE" ] || { _config_fault "cannot be read"; return 0; }
+    local _cl _cn=0 _cname
+    local _cset='^(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=' _cgap='^([A-Za-z_][A-Za-z0-9_]*)[[:space:]]+='
+    while IFS= read -r _cl <&5 || [ -n "$_cl" ]; do
+        _cn=$(( _cn + 1 ))
+        _cl="${_cl%$'\r'}"
+        if [[ $_cl =~ $_cset ]]; then
+            _cname="${BASH_REMATCH[2]}"
+            eval "$_cl" || _config_fault "line $_cn ($_cname)"
+        elif [[ $_cl =~ $_cgap ]]; then
+            _config_fault "line $_cn (${BASH_REMATCH[1]})"
+        fi
+    done 5< "$CONFIGFILE"
+    [ -n "$_CONFIG_FAULT" ] && return 0
+    # none of the settings: what bash says about the file as a whole
+    _cl=$("${BASH:-bash}" -n "$CONFIGFILE" 2>&1 | sed -n '1s/.*line \([0-9][0-9]*\):.*/line \1/p')
+    _config_fault "${_cl:-a command in it fails}"
+}
+# The settings whose wrong value stops more than themselves: every figure, the
+# whole script (RATE_7D_PROJ_MIN_DAYS goes into awk below), or a command that never
+# ends (AUTO_ROTATE is run as one).
+_config_value() { # name, default, what it must be
+    local v="${!1:-}" _cl
+    if [ -z "$v" ]; then printf -v "$1" '%s' "$2"; return; fi # empty = the default
+    case "$3" in
+        number) case "$v" in 0) return ;; *[!0-9]*|0*) ;; *) return ;; esac ;;
+        over0)  case "$v" in *[!0-9]*|0*) ;; *) return ;; esac ;;
+        decimal) case "$v" in *[!0-9.]*|*.*.*|.) ;; *) return ;; esac ;;
+        switch) case "$v" in true|false) return ;; esac ;;
+    esac
+    _cl=$(grep -n "^[[:space:]]*$1=" "$CONFIGFILE" 2>/dev/null | tail -n 1) || true
+    _config_fault "${_cl:+line ${_cl%%:*} }($1)"
+    printf -v "$1" '%s' "$2"
+}
+if [ -f "$CONFIGFILE" ]; then
+    _config_how="${_CW_CONFIG_HOW:-}"; unset _CW_CONFIG_HOW
+    _config_defaults=("$PAUSE_THRESHOLD" "$SILENT_WORK_MAX" "$CLAUDE_CREDIT" "$TIMELINE_SLOT" "$AUTO_ROTATE" "$RATE_7D_PROJ_MIN_DAYS")
+    _config_args=("$@")
+    exec 7>&2 2>/dev/null
+    if [ "$_config_how" != skip ]; then trap _config_again EXIT; fi
+    case "$_config_how" in
+        '')    source "$CONFIGFILE" ;;
+        lines) set +eu; _config_lines; set -eu ;;
+        *)     _config_fault "it ends the program" ;;
+    esac
+    if [ "${1:-}" = log ]; then trap 'exit 0' EXIT; else trap - EXIT; fi
+    exec 2>&7 7>&-
+    _config_value PAUSE_THRESHOLD "${_config_defaults[0]}" number
+    _config_value SILENT_WORK_MAX "${_config_defaults[1]}" number
+    _config_value CLAUDE_CREDIT   "${_config_defaults[2]}" number
+    _config_value TIMELINE_SLOT   "${_config_defaults[3]}" over0
+    _config_value AUTO_ROTATE     "${_config_defaults[4]}" switch
+    _config_value RATE_7D_PROJ_MIN_DAYS "${_config_defaults[5]}" decimal
+fi
 
 # DATADIR can be overridden in config.sh, so set LOGDIR/LOGFILE after sourcing
 LOGDIR="${DATADIR}"
 LOGFILE="${LOGDIR}/activity.jsonl"
+
+# Sets _V: what keeps the settings or the recording from being right, in a few
+# words, or "".
+_trouble_v() {
+    _V=""
+    [ -n "$_CONFIG_FAULT" ] && _V="fault in ${CONFIGFILE##*/}: ${_CONFIG_FAULT}"
+    if { [ -e "$LOGFILE" ] && [ ! -w "$LOGFILE" ]; } || { [ -d "$LOGDIR" ] && [ ! -w "$LOGDIR" ]; }; then
+        _V="${_V:+$_V; }nothing is recorded, cannot write ${LOGFILE}"
+    fi
+    return 0
+}
 
 # Reusable jq definitions for time classification
 #
@@ -745,6 +825,13 @@ cmd_check() {
         ok=false
     fi
 
+    # settings and log: not a dependency, so the verdict below leaves them out
+    _trouble_v
+    if [ -n "$_V" ]; then printf "  settings  ⚠  %s\n                (file: %s; a setting with a fault keeps its default)\n" "$_V" "$CONFIGFILE"
+    elif [ -f "$CONFIGFILE" ]; then printf "  settings  ✓  (%s)\n" "$CONFIGFILE"
+    else printf "  settings  —  (no %s, defaults are used)\n" "$CONFIGFILE"
+    fi
+
     echo ""
     $ok && echo "All dependencies met." || echo "Some dependencies missing or outdated."
     $ok
@@ -988,6 +1075,14 @@ cmd_doctor() {
                 fi
             fi
         fi
+    fi
+
+    echo ""
+    echo "Settings and recording:"
+    _trouble_v
+    if [ -n "$_V" ]; then echo "  verified broken — $_V"; [ "$rc" -ne 0 ] || rc=1
+    elif [ ! -d "$LOGDIR" ]; then echo "  COULD NOT VERIFY — settings can be read; without a data directory nothing says whether the log can be written"
+    else echo "  verified clean — settings can be read, the log can be written"
     fi
 
     echo ""
@@ -1469,16 +1564,20 @@ cmd_log() {
     local jp="${path//\\/\\\\}"; jp="${jp//\"/\\\"}"
     local jb="${branch//\\/\\\\}"; jb="${jb//\"/\\\"}"
     local js="${session_id//\\/\\\\}"; js="${js//\"/\\\"}"
+    _write_line() {
+        if [ -n "$branch" ]; then
+            printf '{"t":%d,"p":"%s","b":"%s","s":"%s","e":"%s"}\n' "$ts" "$jp" "$jb" "$js" "$event" >> "$LOGFILE"
+        else
+            printf '{"t":%d,"p":"%s","s":"%s","e":"%s"}\n' "$ts" "$jp" "$js" "$event" >> "$LOGFILE"
+        fi
+    }
     _write_event() {
-        # flock: serialize log writes with rotation to prevent lost entries
+        # flock: serialize log writes with rotation to prevent lost entries. A
+        # lock file that cannot be opened (another user's) must not cost the event.
         (
             flock -w 2 9 2>/dev/null || true  # best-effort lock — don't block hooks
-            if [ -n "$branch" ]; then
-                printf '{"t":%d,"p":"%s","b":"%s","s":"%s","e":"%s"}\n' "$ts" "$jp" "$jb" "$js" "$event" >> "$LOGFILE"
-            else
-                printf '{"t":%d,"p":"%s","s":"%s","e":"%s"}\n' "$ts" "$jp" "$js" "$event" >> "$LOGFILE"
-            fi
-        ) 9>"${LOGFILE}.lock"
+            _write_line
+        ) 9>"${LOGFILE}.lock" || _write_line
     }
     if [ "$event" = "prompt" ] && [ -f "${HOOK_TRANSCRIPT:-}" ]; then
         # Written by a child once the sender is known; readers sort by .t, so a
@@ -4720,8 +4819,18 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+# a line of its own under the status line, only when there is something to say
+_trouble_line() {
+    _trouble_v
+    [ -z "$_V" ] || printf '\n%s⚠ %s%s' "${COLOR_RATE_WARNING:-}" "$_V" "${COLOR_DEFAULT:-}"
+}
+if [ "$MODE" != statusline ]; then
+    _trouble_v
+    [ -z "$_V" ] || printf 'claude-worktime: %s\n' "$_V" >&2
+fi
+
 if [ ! -f "$LOGFILE" ]; then
-    if [ "$MODE" = "statusline" ]; then printf '%s' "${COLOR_NORMAL}⏱ --${COLOR_DEFAULT}"
+    if [ "$MODE" = "statusline" ]; then printf '%s' "${COLOR_NORMAL}⏱ --${COLOR_DEFAULT}"; _trouble_line
     elif $RAW; then echo '{"active":0,"wall":0,"paused":0,"started":"","project":""}';
     else echo "No session activity recorded"; fi
     exit 0
@@ -4736,6 +4845,6 @@ case "$MODE" in
     cold)       mode_cold "$RAW" "$SINCE_TS" "$FILTER_SESSION" "$COLD_ALL" ;;
     summary)    mode_summary "$RAW" "$SINCE_TS" "$FILTER_PATH" "$FILTER_BRANCH" "$FILTER_SESSION" ;;
     csv)        mode_csv "$SINCE_TS" "$FILTER_PATH" "$FILTER_BRANCH" "$FILTER_SESSION" ;;
-    statusline) mode_statusline ;;
+    statusline) mode_statusline; _trouble_line ;;
     rotate)     mode_rotate ;;
 esac

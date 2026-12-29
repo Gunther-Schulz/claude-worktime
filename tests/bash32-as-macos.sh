@@ -59,6 +59,11 @@ ok "a draw ends with 0 and says nothing on stderr" "$rc $(cat /tmp/err)" "0 "
 ok "the draw shows the project's day" "$out" '*today *'
 ok "the weekly reset shows its day" "$out" '*↻[SMTWF][a-z][a-z]*'
 bash "$S" --today >/dev/null 2>/tmp/err; ok "--today" "$? $(cat /tmp/err)" "0 "
+# a slip in the settings file, and the reports beside the line
+for t in settings-file-fault reports-follow-the-line; do
+  if timeout 300 bash "/src/tests/$t.sh" >/tmp/t 2>&1; then echo "PASS: $t ($(grep -c '^PASS' /tmp/t) checks)"
+  else grep -v '^PASS' /tmp/t | head -8; fails=$((fails + 1)); fi
+done
 # rotation and --repair beside writing sessions, with no flock on the machine
 if ! timeout 90 bash /src/tests/rotation-concurrent.sh >/tmp/rot 2>&1; then grep -v '^PASS' /tmp/rot | head -5; fails=$((fails + 1))
 else echo "PASS: rotation beside writers, without flock ($(grep -c '^PASS' /tmp/rot) checks)"; fi
