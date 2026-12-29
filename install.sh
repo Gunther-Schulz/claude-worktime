@@ -54,12 +54,21 @@ if ! command -v jq &>/dev/null; then
     exit 1
 fi
 
-# Install the script
+# Install the script, after checking it: a script that does not run on this
+# machine must neither replace a working one nor get hooks that call it.
+NEW="$(mktemp)"
+trap 'rm -f "$NEW"' EXIT
 if [ -f "claude-worktime.sh" ]; then
-    cp "claude-worktime.sh" "$BIN_DIR/$SCRIPT_NAME"
+    cp "claude-worktime.sh" "$NEW"
 else
-    curl -fsSL "$SCRIPT_URL" -o "$BIN_DIR/$SCRIPT_NAME"
+    curl -fsSL "$SCRIPT_URL" -o "$NEW"
 fi
+if ! bash -n "$NEW" || ! bash "$NEW" --check; then
+    echo "Error: the script does not run with this bash ($(command -v bash)); nothing was installed."
+    echo "Please report it: https://github.com/Gunther-Schulz/claude-worktime/issues"
+    exit 1
+fi
+cp "$NEW" "$BIN_DIR/$SCRIPT_NAME"
 chmod +x "$BIN_DIR/$SCRIPT_NAME"
 echo "  Installed $BIN_DIR/$SCRIPT_NAME"
 
@@ -160,9 +169,6 @@ if $ENABLE_STATUSLINE; then
     echo "  Enabled statusline"
 fi
 
-# Verify dependencies
-echo ""
-"$BIN_DIR/$SCRIPT_NAME" --check
 echo ""
 echo "Done! Restart Claude Code to activate."
 echo ""
