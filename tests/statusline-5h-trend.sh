@@ -62,7 +62,8 @@ if [ "$(date -d "@$((s0 * 1200))" +%F 2>/dev/null)" = "$(date +%F)" ]; then
   { echo "$((s0 * 1200 + 1300)) $r 10"; echo "$((s0 * 1200 + 1900)) $r 17"; } > "$D/.rate_5h_rises"
   ok "before the first figure the plain glyphs stay" "$(plain)" "▪▄___"
   cp "$XDG_CONFIG_HOME/claude-worktime/config.sh" "$TMP/keep"; echo 'TIMELINE_CHAR_AWAY="░"' >> "$XDG_CONFIG_HOME/claude-worktime/config.sh"
-  ok "a glyph of one's own stays among the bars" "$(bar | grep -o '░' | wc -l | tr -d ' ')" 3
+  # the five slots set up here; a sixth, the running one, is there from its half on
+  ok "a glyph of one's own stays among the bars" "$(bar | sed 's/\x1b\[[0-9;]*m//g' | sed 's/^[0-9:]* //' | grep -oE '^(▪|·|▁|▂|▃|▄|▅|▆|▇|█|░){5}' | grep -o '░' | wc -l | tr -d ' ')" 3
   cp "$TMP/keep" "$XDG_CONFIG_HOME/claude-worktime/config.sh"
   echo 'TIMELINE_USAGE=false' >> "$XDG_CONFIG_HOME/claude-worktime/config.sh"; ok "switched off" "$(plain)" "▪▪···"
 else echo "SKIP: timeline cases need two hours of today"; fi
