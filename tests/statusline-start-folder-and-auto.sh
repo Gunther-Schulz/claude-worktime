@@ -51,14 +51,14 @@ ev 0 "$A" prompt; ev 2 "$A" response
 for i in 1 2 3 4 5; do ev $(( i * 10 + 2 )) "$A" auto; ev $(( i * 10 + 4 )) "$A" response; done
 check "messages nobody typed are no user time" "you 0m" "$(line "$A" "$A")"
 check "Claude's work on them counts" "home-repo 12m" "$(line "$A" "$A")"
-# Reading for eight minutes, a message arrives in between.
+# You write at 0 and 10; a message nobody typed arrives in between.
 : > "$LOG"
 ev 0 "$A" prompt; ev 2 "$A" response; ev 6 "$A" auto; ev 7 "$A" response; ev 10 "$A" prompt; ev 11 "$A" response
-check "a message in between keeps the reading time" "you 7m" "$(line "$A" "$A")"
-# The same without any: unchanged.
+check "a message in between takes nothing away" "you 10m" "$(line "$A" "$A")"
+# The same without any; the message after half an hour adds nothing.
 : > "$LOG"
 ev 0 "$A" prompt; ev 2 "$A" response; ev 10 "$A" prompt; ev 11 "$A" response; ev 40 "$A" prompt
-check "only typed messages: as before" "you 8m" "$(line "$A" "$A")"
+check "only typed messages: the same" "you 10m" "$(line "$A" "$A")"
 
 # Who sent it: the record is written after the hook, so it is appended late.
 TR="$TMP/transcript.jsonl"

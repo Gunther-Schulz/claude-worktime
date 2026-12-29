@@ -19,20 +19,22 @@
 # always billable — the 600 s straddling gap below is credited in full, to
 # whichever project the rule picks.
 #
-#   t+0     projA  start        gap 60   -> projA user    (pred start)
+#   t+0     projA  start        gap 60   -> projA yours   (pred start)
 #   t+60    projA  prompt       gap 60   -> projA claude
 #   t+120   projA  tool_start   gap 600 -> projA claude  (STRADDLES the switch)
 #   t+720  projB  tool_end     gap 60   -> projB claude
-#   t+780  projB  response     gap 60   -> projB user    (pred response, < pause)
+#   t+780  projB  response     gap 60   -> projB yours   (pred response, < pause)
 #   t+840  projB  prompt       gap 60   -> projB claude
-#   t+900  projB  response     gap 60   -> projB user
+#   t+900  projB  response     gap 60   -> projB yours
 #   t+960  projA  tool_start   gap 60   -> projA claude
 #   t+1020  projA  tool_end
 #
 # Expected under the settled rule (derived from the rule text at :345-408,
 # before the assertion was written — not read off the implementation):
 #   projA  active 780  claude 720  user 60
-#   projB  active  240  claude  120  user 120
+#   projB  active  240  claude  120  user 780
+# user is the time before each message, back to the one before it (t+60 to t+840),
+# and goes to the project written to; active is made of the gaps above, not of it.
 #   sum 1020 = the archived events' own wall span, exactly.
 #
 # Under the OLD writer the same log yields projA active 1020 (the straddling
@@ -114,7 +116,7 @@ check projA claude 720
 check projA user   60
 check projB active 240
 check projB claude 120
-check projB user   120
+check projB user   780
 
 # One summary per project — not one per (project, slice) or a lost row.
 for p in projA projB; do

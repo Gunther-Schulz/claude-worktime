@@ -60,7 +60,7 @@ ok "the draw shows the project's day" "$out" '*today *'
 ok "the weekly reset shows its day" "$out" '*↻[SMTWF][a-z][a-z]*'
 bash "$S" --today >/dev/null 2>/tmp/err; ok "--today" "$? $(cat /tmp/err)" "0 "
 # a slip in the settings file, and the reports beside the line
-for t in settings-file-fault reports-follow-the-line; do
+for t in settings-file-fault reports-follow-the-line you-while-claude-works; do
   if timeout 300 bash "/src/tests/$t.sh" >/tmp/t 2>&1; then echo "PASS: $t ($(grep -c '^PASS' /tmp/t) checks)"
   else grep -v '^PASS' /tmp/t | head -8; fails=$((fails + 1)); fi
 done

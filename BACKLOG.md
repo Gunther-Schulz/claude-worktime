@@ -27,6 +27,13 @@ hand for the same reason.
 
 ## Ready
 
+- **The totals of a project miss some of the time in 👤.** 👤 counts the time
+  before each message, also while Claude works; today, week and total still count
+  your turn only from an answer to the next event of any session. Measured on two
+  busy days of one project: 1h09 of 11h28 and 0h18 of 7h14 are in 👤 and not in the
+  total. To decide first: whether the totals are to grow by it, and what becomes
+  of the days already stored.
+
 - **`--summary` without a date means only what is in the live log** (today, with
   daily rotation), though the stored totals of the rotated days are there.
   Counting them is a few lines, but `tests/project-totals-plausibility.sh` rests

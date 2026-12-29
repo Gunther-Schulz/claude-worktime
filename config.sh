@@ -10,15 +10,16 @@
 #   {session_wall}   — wall clock time since session started
 #   {today}          — today's total active time (all sessions, all projects)
 #   {today_wall}     — wall clock span of today (first event to now)
-#   {today_project}  — today's total for current project (Claude + You)
+#   {today_project}  — today's total for current project (Claude or you at work)
 #   {week_project}   — this week (Monday on) for this project, today included
 #   {month_project}  — this month for this project, today included
 #   {today_claude}   — today's time with at least one session of this project at
 #                      work (side by side counted once)
-#   {today_you}      — today's your active time for current project
+#   {today_you}      — today's time you read and wrote for this project, also
+#                      while Claude worked (up to 15 min before each message)
 #   {project_total}  — all-time total for current project (across all days)
 #   {total_claude}   — all-time Claude work time for current project
-#   {total_you}      — all-time your active time for current project
+#   {total_you}      — the same as {today_you}, for all days
 #   {last_break}     — last break duration with ⏸ icon (empty if none)
 #   {since_break}    — presence time since last break with ▶ icon
 #   {timeline}       — ▪▪··▪▪▪ day timeline (▪=present, ·=away)
@@ -381,6 +382,9 @@
 # --- Show Claude/You split ---
 # GROUP_TODAY="{status} today {today_project} 🤖{today_claude} 👤{today_you}"
 # GROUP_TOTAL="total {project_total} 🤖{total_claude} 👤{total_you}"
+#
+# --- Show the week beside the total ---
+# GROUP_TOTAL="this week {week_project} · total {project_total}"
 #
 # --- Custom group with session wall time ---
 # GROUP_WALL="{session}/{session_wall}"

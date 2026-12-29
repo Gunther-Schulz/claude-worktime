@@ -23,20 +23,20 @@ line() { printf '{"session_id":"a","cwd":"%s"}\n' "$R" | "$SCRIPT" --statusline 
 fails=0
 ok() { if [[ $2 == $3 ]]; then echo "PASS: $1"; else echo "FAIL: $1: got '$2', expected '$3'"; fails=$((fails + 1)); fi; }
 
-# a new project's first day: a session works for an hour; after a second one answered,
-# you write again (until the next event of any session, as before); a third one works in a subfolder
+# a new project's first day: a session works for an hour, you write to it, a second
+# and a third one (in a subfolder), never more than 15 minutes apart: 30 minutes
 turn $(( mid + 100 )) 3600 "$R" a
 turn $(( mid + 200 )) 300 "$R" b
 ev $(( mid + 1100 )) "$R" b prompt
 turn $(( mid + 1900 )) 3600 "$R/sub" c
-ok "first day: today is both, overlap once; total equals today" "$(line)" 'd=1h30m c=1h30m y=3m t=1h30m tc=1h30m ty=3m all=*'
+ok "first day: today is both, overlap once; total equals today" "$(line)" 'd=1h30m c=1h30m y=30m t=1h30m tc=1h30m ty=30m all=*'
 today=$(line)
 # the same, finished yesterday and rotated: subfolder and root overlap once
 awk -v d=86400 '{ split($0, a, /"t":|,/); sub(/"t":[0-9]+/, "\"t\":" (a[2] - d)); print }' "$LOG" > "$TMP/y" && cp "$TMP/y" "$LOG"
 "$SCRIPT" --rotate >/dev/null 2>&1
 ok "stored: the same figures, the repository's paths once" \
-  "$(jq -sr '[.[] | select(.type == "summary")] | "\(map(.active) | add) \(map(.claude) | add) \(map(.user) | add)"' "$LOG")" "5400 5400 200"
-ok "the total after rotation is what today showed" "$(line)" 'd=0m c=0m y=0m t=1h30m tc=1h30m ty=3m all=0m'
+  "$(jq -sr '[.[] | select(.type == "summary")] | "\(map(.active) | add) \(map(.claude) | add) \(map(.user) | add)"' "$LOG")" "5400 5400 1800"
+ok "the total after rotation is what today showed" "$(line)" 'd=0m c=0m y=0m t=1h30m tc=1h30m ty=30m all=0m'
 # over midnight: 30 minutes before, 30 after; the stretch across midnight is lost
 # to neither side but to both, as rotation always had it
 rm -f "$TMP/data"/activity*.jsonl

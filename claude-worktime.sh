@@ -624,14 +624,21 @@ def split_by_project($pause):
 #   says Claude Code is asking you something: from it to the next event of the
 #   session nothing counts. An interruption ends in a prompt; up to $pause it
 #   counts like any stretch, beyond it not.
-# user: your turns on the one shared clock, in the project of the earlier event.
-# active: the time in which either was there, overlapping time once. So claude
-#   and user are each at most active, and their sum may be more.
+# user: the time before each message a person wrote, whether Claude works meanwhile
+#   or not: back to their message before it, in whatever session, or, if that is
+#   more than $pause ago, to the end of the answer (or the start) of the session
+#   it goes to, if that is not. It belongs to the project written to. These never
+#   overlap, over all projects, so they are never more than the clock.
+# active: the time in which a session was at work or it was your turn ("u": from an
+#   answer to the next event of any session, on the shared clock), overlapping time
+#   once. It is not made of user: that holds some minutes active does not have, as
+#   when you write in one project from the end of an answer in another.
 #
 # The reports use the same stretches (JQ_REPORT). {today}, {session} and
 # {since_break} stay on the shared clock (calc_active), which counts waiting.
 
-# input: events sorted by time -> [[from, to, "c" or "u", path, session]]. keep picks the
+# input: events sorted by time -> [[from, to, kind, path, session]], kind "c" (claude),
+# "u" (your turn, for active only) or "y" (user, for user only). keep picks the
 # paths wanted; it is applied here, so that nothing is built for the others.
 def stretches($pause; $silent; keep):
   (mark_alone($pause) as $a
@@ -646,7 +653,15 @@ def stretches($pause; $silent; keep):
                and $q.e != "start" and ($p | keep) and $q.t > $p.t
                and ($q.t - $p.t <= $pause
                     or (($q.e == "tool_end" or $q.e == "response") and $q.t - $p.t <= $silent)))
-      | [$p.t, $q.t, "c", $p.p, $p.s]) ];
+      | [$p.t, $q.t, "c", $p.p, $p.s])
+      , (foreach (.[] | select(.e == "prompt" or .e == "response" or .e == "start")) as $q
+          ({last: null, ended: {}};
+           .from = null
+           | if $q.e != "prompt" then .ended[$q.s // ""] = $q.t
+             else .from = ([.last, .ended[$q.s // ""]] | map(select(. != null and $q.t - . <= $pause)) | first)
+                  | .last = $q.t
+             end;
+           select(.from != null and $q.t > .from and ($q | keep)) | [.from, $q.t, "y", $q.p, $q.s]) ) ];
 # seconds covered by stretches sorted by their start
 def union:
   reduce .[] as $iv ({sum: 0, end: 0};
@@ -657,8 +672,8 @@ def union:
 def figures:
   sort
   | {claude: (map(select(.[2] == "c")) | union),
-     user: (map(select(.[2] == "u")) | union),
-     active: union};
+     user: (map(select(.[2] == "y")) | union),
+     active: (map(select(.[2] != "y")) | union)};
 def project_figures($pause; $silent; $root; $fold):
   stretches($pause; $silent; in_project($root; $fold)) | figures;
 # What rotation and the week keep, one {p, claude, user, active} per path. The
@@ -4050,7 +4065,7 @@ mode_csv() {
         def day: strflocaltime("%Y-%m-%d");
         def mins: (. + 30) / 60 | floor;
         report_stretches($pause; $silent) as $st
-        | [ $st | group_by([.[4], .[3]])[] | sort
+        | [ $st | map(select(.[2] != "y")) | group_by([.[4], .[3]])[] | sort
             | foreach (.[], null) as $x ({b: null, out: null};
                 .out = null
                 | if .b != null and $x != null and $x[0] - .b.end <= $pause and ($x[0] | day) == .b.day
@@ -4711,10 +4726,12 @@ Statusline token reference:
                    it were at work, overlapping time once
     🤖55m           today's time in which at least one session of this project
                    was at work (side by side counted once)
-    👤1h37m         today's your active time for this project
+    👤1h37m         today's time you read and wrote for this project, also while
+                   Claude worked: up to 15 min (PAUSE_THRESHOLD) before each
+                   message
     total 8h30m    all-time total for this project
     🤖 total       all-time Claude work for this project
-    👤 total       all-time your work for this project
+    👤 total       all-time your reading and writing for this project
     {week_project} {month_project}   this week (from Monday) and this month for
                    this project, today included (not in any default group)
     08:22 ▄▂  █▅ 17:30  day timeline (height = 5h limit used, gray = without you, gap = nothing) between today's

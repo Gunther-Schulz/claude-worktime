@@ -76,13 +76,13 @@ A time of 100 hours or more is shown without its minutes (`132h`); the reports k
 
 #### Week and month
 
-`{week_project}` and `{month_project}` are in no default group; put them into one of yours, for example `GROUP_TOTAL="week {week_project} · month {month_project} · total {project_total}"`. Both use local time, include today and count by the rule of the total. The days before today are summed once, in the background, and kept in `.days_cache` (delete it to have it summed again); until that is done, at the first draw of a day, they show `…`.
+`{week_project}` and `{month_project}` are in no default group; put them into one of yours, for example `GROUP_TOTAL="this week {week_project} · this month {month_project} · total {project_total}"`. Both use local time, include today and count by the rule of the total. The days before today are summed once, in the background, and kept in `.days_cache` (delete it to have it summed again); until that is done, at the first draw of a day, they show `…`.
 
 A day is summed from its stored events, so the figures reach back as far as the daily archives do (`ARCHIVE_RETAIN_DAYS`, 730 days). A day without work counts nothing. Where the oldest event on file is younger than the start of the week or month (a new installation, a short retention), the figure is shown with `≥`. An archive deleted from the middle is not noticed. Each day is summed by itself: a turn that runs over midnight loses the one stretch across it.
 
 #### What the project figures mean
 
-For the current project, `today`, `total`, week and month are the time in which a session of the project **or you in it** were at work, overlapping time counted once; `🤖` (at least one session at work) and `👤` (your turns) are each at most that, and their sum may be more. `👤` is still cut on the clock shared by all sessions: your turn in one session ends at the next event of any other, so while others keep working, the time you take to read and write shows short or not at all. **The way of counting changed with this version** (before, all sessions shared one clock): after the update the stored totals are summed anew, once and in the background, wherever the daily archive they were made of is still there and gives the same figure by the old rule; other days stay as they were counted (a project that ran beside others usually gets larger, and the sum over all projects can exceed the hours of the clock; a total can also fall, where the shared clock had counted a turn left standing for hours), and the replaced records are kept in `summaries-before-v2.jsonl`. `claude-worktime --restore-sums` puts them back (week, month, today and the reports keep the new way of counting).
+For the current project, `today`, `total`, week and month are the time in which a session of the project **or you in it** were at work, overlapping time counted once; `🤖` (at least one session at work) is at most that. **`👤` is the time you read and wrote, also while Claude worked:** the time before each message you type, back to your message before it in any session or, if that is more than `PAUSE_THRESHOLD` (15 minutes) ago, to the end of the answer you reply to, if that is not. It goes to the project you write to and counts once, however many sessions run, so over all projects it is never more than the clock. A longer silence counts nothing, nor does what you read after your last message. The totals are not made of `👤`: it can hold minutes they do not have, for example when you leave one project and write in another, and `🤖` and `👤` can add up to more than the total. Days already stored keep the `👤` they were counted with (before, only from an answer to the next event of any session), which shows only in `{total_you}`; the reports count old days anew. **The way of counting changed with this version** (before, all sessions shared one clock): after the update the stored totals are summed anew, once and in the background, wherever the daily archive they were made of is still there and gives the same figure by the old rule; other days stay as they were counted (a project that ran beside others usually gets larger, and the sum over all projects can exceed the hours of the clock; a total can also fall, where the shared clock had counted a turn left standing for hours), and the replaced records are kept in `summaries-before-v2.jsonl`. `claude-worktime --restore-sums` puts them back (week, month, today and the reports keep the new way of counting).
 
 **Waiting is not work.** When Claude Code asks you for a permission, puts a question to you or shows a plan, the log notes it (hook `PermissionRequest`), and nothing counts for `🤖` until the session logs again. That includes the run of a tool you had to allow by hand: nothing tells when you said yes. For what the log cannot tell (days logged before this hook, a laptop asleep during a tool), a silent stretch longer than `PAUSE_THRESHOLD` (15 minutes) counts where it ends with a finished tool or an answer and is at most `SILENT_WORK_MAX` (2 hours); longer ones count nothing. A turn you interrupted counts if the next thing you type comes within 15 minutes, and not at all after that.
 
@@ -168,8 +168,8 @@ Filters (`--today`, `--week`, `--since`, `--filter`, `--branch`, `--session`) co
 ```
 
 - **Claude** — time in which at least one session was at work, also while you were away (`🤖` on the line)
-- **You** — your active time (reading, thinking, typing; `👤` on the line)
-  Messages nobody typed (timers, other sessions, agents reporting back) do not count as you being there; the wait before one counts only if you write within the threshold.
+- **You** — the time before each message you typed, up to 15 minutes, also while Claude worked (`👤` on the line, [what it means](#what-the-project-figures-mean))
+  Messages nobody typed (timers, other sessions, agents reporting back) do not count as you being there.
 - **Active** — time in which either was there; where both were, it counts once, so the two can add up to more
 - **Away** — prompt-to-prompt spans exceeding threshold (you weren't at your desk); Claude may have worked in them
 - **Breaks** — idle gaps outside away spans (you were in the CLI but inactive)
@@ -250,12 +250,12 @@ A commented-out template with all options is created on install.
 | `{today_now}` | Clock time at the last render (e.g. `19:25`) — the staleness anchor, see below |
 | `{today_project}` | Today's time of the current project: a session or you, overlapping time once (see [what the figures mean](#what-the-project-figures-mean)) |
 | `{today_claude}` | Time today in which at least one session of the current project was at work; sessions side by side count once. See [the two clocks](#what-the-project-figures-mean) |
-| `{today_you}` | Today's your active time for current project |
+| `{today_you}` | Today's time you read and wrote for the current project, also while Claude worked |
 | `{week_project}` | This week (from Monday) for the current project, today included; see [week and month](#week-and-month) |
 | `{month_project}` | This calendar month for the current project, today included |
 | `{project_total}` | All-time total for current project |
 | `{total_claude}` | All-time Claude work time for current project |
-| `{total_you}` | All-time your active time for current project |
+| `{total_you}` | The same as `{today_you}`, for all days |
 | `{since_break}` | ▶ 2h40m — presence streak since last break |
 | `{last_break}` | ⏸ 41m — most recent break duration (hidden until first break) |
 | `{timeline}` | ▂▃▄  ▁▃ — day timeline, one char per `TIMELINE_SLOT`: height = 5h limit used, blank = nothing happened; without figures ▪=present ·=away |
