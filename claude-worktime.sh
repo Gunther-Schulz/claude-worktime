@@ -1912,11 +1912,12 @@ mode_statusline() {
             # local time (a reset at 00:30 is not the day before); in the last 24 hours the clock time says more than the day
             local -a _days=(Sun Mon Tue Wed Thu Fri Sat)
             local _r7=$(( r7d_reset + 30 )) _wday
-            if [ $(( r7d_reset - now )) -gt 0 ] && [ $(( r7d_reset - now )) -lt 86400 ]; then
-                printf -v tok_rate_7d_day '%(%H:%M)T' "$_r7"
-            else
-                printf -v _wday '%(%w)T' "$_r7"; tok_rate_7d_day="${_days[$_wday]}"
-            fi
+            # printf's %(…)T came with bash 4.2; macOS system bash asks date
+            local _r7f='%w'
+            [ $(( r7d_reset - now )) -gt 0 ] && [ $(( r7d_reset - now )) -lt 86400 ] && _r7f='%H:%M'
+            if [ "${BASH_VERSINFO[0]}" -ge 5 ]; then printf -v _wday "%($_r7f)T" "$_r7"
+            else _wday=$(_date_at "$_r7" "$_r7f"); fi
+            if [ "$_r7f" = '%w' ]; then tok_rate_7d_day="${_days[$_wday]}"; else tok_rate_7d_day="$_wday"; fi
         fi
         # tok_context already set above (with cache merge)
         [ -n "$cst" ] && tok_cost=$(printf "$%.2f" "$cst")
@@ -2655,8 +2656,8 @@ mode_statusline() {
                     if [ -n "$cold_hit" ]; then
                         local _cw_flight="null"
                         case "$_cw_prev_stop" in
-                            tool_use) _cw_flight="true" ;;
-                            end_turn) _cw_flight="false" ;;
+                            (tool_use) _cw_flight="true" ;;
+                            (end_turn) _cw_flight="false" ;;
                         esac
                         local _cw_rec
                         _cw_rec=$(printf '{"type":"cold","t":%d,"s":"%s","k":"hit","gap":%d,"ctx":%d,"cc":%d,"cause":"%s","mdl":"%s","mtok":%d,"pblk":%s,"flight":%s,"ubytes":%d,"concur":%d}' \
@@ -2947,7 +2948,7 @@ mode_statusline() {
             _ag_rows=$(
                 _ag_n=0
                 while IFS= read -r _ag_f; do
-                    case "$_ag_f" in "$_ag_dir"/agent-*.jsonl) ;; *) continue ;; esac
+                    case "$_ag_f" in ("$_ag_dir"/agent-*.jsonl) ;; (*) continue ;; esac
                     [ "$_ag_n" -ge 24 ] && break
                     _ag_n=$((_ag_n + 1))
                     printf '\n\036%s\n' "${_ag_f##*/}"

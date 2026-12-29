@@ -67,6 +67,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 passed=0
 failed=0
+skipped=0
 started=$SECONDS
 
 for suite in "${suites[@]}"; do
@@ -78,7 +79,13 @@ for suite in "${suites[@]}"; do
   "$suite" >"$out" 2>&1
   rc=$?
 
-  if [ "$rc" -eq 0 ]; then
+  if [ "$rc" -eq 77 ]; then
+    # A suite that could not run here says so also under --quiet: unchecked
+    # must not read as checked. It does not count as a failure.
+    skipped=$(( skipped + 1 ))
+    printf 'SKIP  %s\n' "$name"
+    sed 's/^/      /' "$out"
+  elif [ "$rc" -eq 0 ]; then
     passed=$(( passed + 1 ))
     [ "$quiet" -eq 1 ] || printf 'PASS  %s\n' "$name"
   else
@@ -99,8 +106,8 @@ elapsed=$(( SECONDS - started ))
 noun=suites
 [ "${#suites[@]}" -eq 1 ] && noun=suite
 
-printf '\n%d passed, %d failed  (%d %s in %ds)\n' \
-  "$passed" "$failed" "${#suites[@]}" "$noun" "$elapsed"
+printf '\n%d passed, %d failed, %d skipped (not checked)  (%d %s in %ds)\n' \
+  "$passed" "$failed" "$skipped" "${#suites[@]}" "$noun" "$elapsed"
 
 # Exit = number of failed suites, matching the suites' own convention. Capped
 # well below the shell's reserved codes so a large failure count can never wrap
