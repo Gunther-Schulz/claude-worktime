@@ -3699,9 +3699,79 @@ _rotate_boundaries() {
     esac
 }
 
+# --- Replacing the log while hooks write to it ------------------------------
+#
+# Rotation and --repair replace the log file. One of them runs at a time
+# (_rotate_lock), and the log's own lock, the one writers take, is held only for
+# the two short moments of reading it and swapping it: hooks are never kept
+# waiting for the work in between.
+#
+# The old file stays open on fd 8. What is written during the work is read from
+# there and carried into the new file, once before the swap and once after it,
+# so a writer that got no lock (none on macOS, or a timeout) loses nothing
+# either.
+_rotate_lock() {
+    if command -v flock >/dev/null 2>&1; then
+        exec 7>>"${LOGFILE}.rotate.lock" || return 1
+        flock -n 7 2>/dev/null && return 0
+        exec 7>&-
+        return 1
+    fi
+    # no flock (macOS): a directory, which only one can create
+    local d="${LOGFILE}.rotating"
+    mkdir "$d" 2>/dev/null && return 0
+    _mtime_v "$d"
+    [ $(( $(date +%s) - _V )) -ge 600 ] || return 1
+    # its holder died. Only one of us can move it away, and whoever finds a
+    # fresh one in the hand (another was faster) puts it back.
+    mv "$d" "$d.$$" 2>/dev/null || return 1
+    _mtime_v "$d.$$"
+    if [ $(( $(date +%s) - _V )) -lt 600 ]; then mv "$d.$$" "$d" 2>/dev/null; return 1; fi
+    rmdir "$d.$$" 2>/dev/null
+    mkdir "$d" 2>/dev/null
+}
+
+_rotate_unlock() {
+    if command -v flock >/dev/null 2>&1; then exec 7>&-
+    else rmdir "${LOGFILE}.rotating" 2>/dev/null || true; fi
+}
+
+# Copy the log as it is now to $1; fd 8 stays at the end of what was copied.
+_log_open_copy() {
+    # left over from a run that was killed; we hold the lock, so nobody uses them
+    rm -f "${LOGFILE}".snap.* "${LOGFILE}".tmp.* 2>/dev/null
+    exec 8<"$LOGFILE" || return 1
+    ( flock -w 5 9 2>/dev/null || true; cat <&8 > "$1" ) 9>"${LOGFILE}.lock"
+}
+
+# Put $1 in the log's place, with everything written since _log_open_copy.
+_log_swap() {
+    (
+        flock -w 5 9 2>/dev/null || true
+        cat <&8 >> "$1" && mv "$1" "$LOGFILE" && cat <&8 >> "$LOGFILE"
+    ) 9>"${LOGFILE}.lock"
+}
+
 _do_rotate() {
     local quiet=${1:-false}
     [ ! -f "$LOGFILE" ] && return
+
+    # Whoever holds the lock is doing exactly this; what is old is looked up
+    # only after getting it, so a second start cannot book the same day again.
+    if ! _rotate_lock; then
+        ! $quiet && echo "Another rotation or repair is running, nothing done"
+        return 0
+    fi
+    local snap="${LOGFILE}.snap.$$"
+    if _log_open_copy "$snap"; then _do_rotate_copy "$quiet" "$snap"; fi
+    rm -f "$snap" "${LOGFILE}.tmp.$$" 2>/dev/null
+    exec 8<&-
+    _rotate_unlock
+}
+
+# The rotation itself, reading only the copy $2.
+_do_rotate_copy() {
+    local quiet=$1 snap=$2
 
     _rotate_boundaries
 
@@ -3718,12 +3788,12 @@ _do_rotate() {
 
     # Check if there are old event entries (skip summaries)
     local first_event_ts
-    first_event_ts=$(_safe_log "$LOGFILE" | jq -r 'select((.type // null) == null) | .t' 2>/dev/null | head -1 || true)
+    first_event_ts=$(_safe_log "$snap" | jq -r 'select((.type // null) == null) | .t' 2>/dev/null | head -1 || true)
     [ -z "$first_event_ts" ] || [ "$first_event_ts" -ge "$ROTATE_CUTOFF" ] && return
 
     # Collect old event entries to archive
     local old_entries collect_error=""
-    old_entries=$(_safe_log "$LOGFILE" | jq -c --argjson since "$ROTATE_CUTOFF" 'select((.type // null) == null and .t < $since)' 2>/dev/null) || collect_error="true"
+    old_entries=$(_safe_log "$snap" | jq -c --argjson since "$ROTATE_CUTOFF" 'select((.type // null) == null and .t < $since)' 2>/dev/null) || collect_error="true"
 
     if [ -n "$collect_error" ]; then
         # This read used to end in `|| true`. A dying reader emits everything up
@@ -3764,7 +3834,7 @@ _do_rotate() {
     # read path folds keys by path containment at read time (in_project, :1187)
     # and must keep answering for summaries the same way it answers for events.
     local summaries summary_error=""
-    summaries=$(_safe_log "$LOGFILE" | jq -sc --argjson since "$ROTATE_CUTOFF" --argjson pause "$PAUSE_THRESHOLD" "
+    summaries=$(_safe_log "$snap" | jq -sc --argjson since "$ROTATE_CUTOFF" --argjson pause "$PAUSE_THRESHOLD" "
         ${JQ_CALC}
         [.[] | select((.type // null) == null) | select(.t < \$since)]
         | sort_by(.t)
@@ -3820,11 +3890,11 @@ _do_rotate() {
     # Rewrite active log: existing summaries + new summaries + current entries + token entries
     # Token entries are not archived (budget state carries the cross-window prior instead).
     local existing_summaries current_entries token_entries cold_entries rewrite_error=""
-    existing_summaries=$(_safe_log "$LOGFILE" | jq -c 'select(.type == "summary")' 2>/dev/null) || rewrite_error="summaries"
-    current_entries=$(_safe_log "$LOGFILE" | jq -c --argjson since "$ROTATE_CUTOFF" 'select((.type // null) == null and .t >= $since)' 2>/dev/null) || rewrite_error="current entries"
-    token_entries=$(_safe_log "$LOGFILE" | jq -c --argjson since "$token_cutoff" 'select(.type == "tokens" and .t >= $since)' 2>/dev/null) || rewrite_error="token entries"
+    existing_summaries=$(_safe_log "$snap" | jq -c 'select(.type == "summary")' 2>/dev/null) || rewrite_error="summaries"
+    current_entries=$(_safe_log "$snap" | jq -c --argjson since "$ROTATE_CUTOFF" 'select((.type // null) == null and .t >= $since)' 2>/dev/null) || rewrite_error="current entries"
+    token_entries=$(_safe_log "$snap" | jq -c --argjson since "$token_cutoff" 'select(.type == "tokens" and .t >= $since)' 2>/dev/null) || rewrite_error="token entries"
     # Cold-cache events: rare, kept 90 days for longitudinal TTL analysis
-    cold_entries=$(_safe_log "$LOGFILE" | jq -c --argjson since "$(( ROTATE_CUTOFF - 7776000 ))" 'select(.type == "cold" and .t >= $since)' 2>/dev/null) || rewrite_error="cold entries"
+    cold_entries=$(_safe_log "$snap" | jq -c --argjson since "$(( ROTATE_CUTOFF - 7776000 ))" 'select(.type == "cold" and .t >= $since)' 2>/dev/null) || rewrite_error="cold entries"
 
     if [ -n "$rewrite_error" ]; then
         # jq failed to read existing data — don't rewrite, archive already done
@@ -3834,17 +3904,13 @@ _do_rotate() {
         return
     fi
 
-    # flock: serialize with log writes to prevent lost entries during rewrite
-    (
-        flock -w 5 9 2>/dev/null || true
-        { [ -n "$existing_summaries" ] && echo "$existing_summaries"
-          [ -n "$summaries" ] && echo "$summaries"
-          [ -n "$current_entries" ] && echo "$current_entries"
-          [ -n "$token_entries" ] && echo "$token_entries"
-          [ -n "$cold_entries" ] && echo "$cold_entries"
-          :  # group must exit 0 — an empty last entry class would skip the mv
-        } > "${LOGFILE}.tmp" && mv "${LOGFILE}.tmp" "$LOGFILE"
-    ) 9>"${LOGFILE}.lock"
+    { [ -n "$existing_summaries" ] && echo "$existing_summaries"
+      [ -n "$summaries" ] && echo "$summaries"
+      [ -n "$current_entries" ] && echo "$current_entries"
+      [ -n "$token_entries" ] && echo "$token_entries"
+      [ -n "$cold_entries" ] && echo "$cold_entries"
+      :  # group must exit 0 — an empty last entry class would skip the swap
+    } > "${LOGFILE}.tmp.$$" && _log_swap "${LOGFILE}.tmp.$$"
 
     # Prune per-session state files (cold counters, cost markers) of sessions
     # idle for over a week
@@ -4245,9 +4311,20 @@ TOKENS
         ;;
     --repair)
         [ ! -f "$LOGFILE" ] && { echo "No log file"; exit 0; }
-        _before=$(wc -l < "$LOGFILE")
-        _safe_log "$LOGFILE" > "${LOGFILE}.tmp" && mv "${LOGFILE}.tmp" "$LOGFILE"
-        _after=$(wc -l < "$LOGFILE")
+        _try=0
+        until _rotate_lock; do
+            _try=$(( _try + 1 ))
+            [ "$_try" -lt 50 ] || { echo "A rotation is running, try again"; exit 1; }
+            sleep 0.2
+        done
+        _snap="${LOGFILE}.snap.$$"
+        _log_open_copy "$_snap" || exit 1
+        _before=$(wc -l < "$_snap")
+        _safe_log "$_snap" > "${LOGFILE}.tmp.$$" || exit 1
+        _after=$(wc -l < "${LOGFILE}.tmp.$$")
+        _log_swap "${LOGFILE}.tmp.$$" || exit 1
+        rm -f "$_snap"
+        _rotate_unlock
         echo "Removed $((_before - _after)) corrupt lines ($_before → $_after)"
         exit 0
         ;;
