@@ -16,28 +16,28 @@
 # THE FIXTURE is one session that moves between two projects mid-tool, which is
 # the exact shape the slice cannot see. is_idle suppresses a gap only when its
 # predecessor is `response` or `start`, so a gap opened by `tool_start` is
-# always billable — the 3600 s straddling gap below is credited in full, to
+# always billable — the 600 s straddling gap below is credited in full, to
 # whichever project the rule picks.
 #
 #   t+0     projA  start        gap 60   -> projA user    (pred start)
 #   t+60    projA  prompt       gap 60   -> projA claude
-#   t+120   projA  tool_start   gap 3600 -> projA claude  (STRADDLES the switch)
-#   t+3720  projB  tool_end     gap 60   -> projB claude
-#   t+3780  projB  response     gap 60   -> projB user    (pred response, < pause)
-#   t+3840  projB  prompt       gap 60   -> projB claude
-#   t+3900  projB  response     gap 60   -> projB user
-#   t+3960  projA  tool_start   gap 60   -> projA claude
-#   t+4020  projA  tool_end
+#   t+120   projA  tool_start   gap 600 -> projA claude  (STRADDLES the switch)
+#   t+720  projB  tool_end     gap 60   -> projB claude
+#   t+780  projB  response     gap 60   -> projB user    (pred response, < pause)
+#   t+840  projB  prompt       gap 60   -> projB claude
+#   t+900  projB  response     gap 60   -> projB user
+#   t+960  projA  tool_start   gap 60   -> projA claude
+#   t+1020  projA  tool_end
 #
 # Expected under the settled rule (derived from the rule text at :345-408,
 # before the assertion was written — not read off the implementation):
-#   projA  active 3780  claude 3720  user 60
+#   projA  active 780  claude 720  user 60
 #   projB  active  240  claude  120  user 120
-#   sum 4020 = the archived events' own wall span, exactly.
+#   sum 1020 = the archived events' own wall span, exactly.
 #
-# Under the OLD writer the same log yields projA active 4020 (the straddling
-# gap plus the whole projB excursion) and projB active 180 — sum 4200, which
-# EXCEEDS the 4020 s wall span it sits in. Both halves go red.
+# Under the OLD writer the same log yields projA active 1020 (the straddling
+# gap plus the whole projB excursion) and projB active 180 — sum 1200, which
+# EXCEEDS the 1020 s wall span it sits in. Both halves go red.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -67,17 +67,17 @@ cur=$(( cutoff + 3600 ))                     # today, 01:00
   printf '{"t":%d,"p":"projA","b":"main","s":"s1","e":"start"}\n'      "$(( base ))"
   printf '{"t":%d,"p":"projA","b":"main","s":"s1","e":"prompt"}\n'     "$(( base + 60 ))"
   printf '{"t":%d,"p":"projA","b":"main","s":"s1","e":"tool_start"}\n' "$(( base + 120 ))"
-  printf '{"t":%d,"p":"projB","b":"main","s":"s1","e":"tool_end"}\n'   "$(( base + 3720 ))"
-  printf '{"t":%d,"p":"projB","b":"main","s":"s1","e":"response"}\n'   "$(( base + 3780 ))"
-  printf '{"t":%d,"p":"projB","b":"main","s":"s1","e":"prompt"}\n'     "$(( base + 3840 ))"
-  printf '{"t":%d,"p":"projB","b":"main","s":"s1","e":"response"}\n'   "$(( base + 3900 ))"
-  printf '{"t":%d,"p":"projA","b":"main","s":"s1","e":"tool_start"}\n' "$(( base + 3960 ))"
-  printf '{"t":%d,"p":"projA","b":"main","s":"s1","e":"tool_end"}\n'   "$(( base + 4020 ))"
+  printf '{"t":%d,"p":"projB","b":"main","s":"s1","e":"tool_end"}\n'   "$(( base + 720 ))"
+  printf '{"t":%d,"p":"projB","b":"main","s":"s1","e":"response"}\n'   "$(( base + 780 ))"
+  printf '{"t":%d,"p":"projB","b":"main","s":"s1","e":"prompt"}\n'     "$(( base + 840 ))"
+  printf '{"t":%d,"p":"projB","b":"main","s":"s1","e":"response"}\n'   "$(( base + 900 ))"
+  printf '{"t":%d,"p":"projA","b":"main","s":"s1","e":"tool_start"}\n' "$(( base + 960 ))"
+  printf '{"t":%d,"p":"projA","b":"main","s":"s1","e":"tool_end"}\n'   "$(( base + 1020 ))"
   printf '{"t":%d,"p":"projA","b":"main","s":"s2","e":"start"}\n'      "$(( cur ))"
   printf '{"t":%d,"p":"projA","b":"main","s":"s2","e":"prompt"}\n'     "$(( cur + 60 ))"
 } > "$LOG"
 
-WALL_SPAN=4020                               # first..last of the nine archived events
+WALL_SPAN=1020                               # first..last of the nine archived events
 
 fail=0
 out=$(cw --rotate 2>&1)
@@ -109,8 +109,8 @@ check() {  # $1 project  $2 field  $3 expected
 }
 
 # The written summary must equal what the settled rule reports for these events.
-check projA active 3780
-check projA claude 3720
+check projA active 780
+check projA claude 720
 check projA user   60
 check projB active 240
 check projB claude 120

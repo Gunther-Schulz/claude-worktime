@@ -479,20 +479,6 @@ def in_project($root; $fold):
   (.p // "") as $p
   | ($p == $root) or ($fold and ($p | startswith($root + "/")));
 
-# Returns {claude, user, active} for $root in one pass — active is the sum, so
-# this replaces a calc_active and a calc_split walk with a single traversal.
-def active_in($pause; $root; $fold):
-  mark_alone($pause) as $a | reduce range(1; $a|length) as $i (
-    {claude: 0, user: 0};
-    ($a[$i].t - $a[$i-1].t) as $gap
-    | if $gap <= 0 then .
-      elif is_idle($a; $i; $pause) then .
-      elif (($a[$i-1] | in_project($root; $fold)) | not) then .
-      elif is_user_turn($a; $i) then .user += $gap
-      else .claude += $gap
-      end)
-  | .active = (.claude + .user);
-
 # Same rule, every project at once, with the Claude/You split:
 # {path: {claude, user, active}}. Seeded with zeros for every path present, so a
 # project that is never a gap predecessor still gets a row — dropping it would
@@ -517,31 +503,64 @@ def split_by_project($pause):
       end)
   | map_values(. + {active: (.claude + .user)});
 
-# Seconds in which AT LEAST ONE session was at work for $root, sessions running
-# side by side counted once ({today_claude}). Each session is read by itself:
-# from an event of a Claude turn to the next event of the SAME session. Unlike
-# active_in, what other sessions or other projects log meanwhile takes nothing
-# away, so the figures of several projects can add up to more than the clock.
-# Input: events sorted by time.
-# Only a stretch of at most $pause counts, a sign of life at least that often:
-# an interrupted turn logs no response, and a session left inside a tool says
-# nothing for hours; read by itself, either would count as work.
-def claude_at_work($pause; $root; $fold):
-  [ group_by(.s)[] | . as $a | range(1; length) as $i
-    | $a[$i-1] as $p | $a[$i] as $q
-    | select($p.e != "response" and $p.e != "start" and $q.e != "start"
-             and $q.t > $p.t and $q.t - $p.t <= $pause and ($p | in_project($root; $fold)))
-    | [$p.t, $q.t] ]
-  | sort
+# Totals only: {path: seconds}. Shape kept for its existing callers.
+def active_by_project($pause):
+  split_by_project($pause) | map_values(.active);
+
+# --- The figures of one project ({today_project}, its totals, week, month) ----
+#
+# claude: the time in which at least one session of the project was at work.
+#   Each session is read by itself, from an event of a Claude turn to the next
+#   event of the SAME session, whatever other sessions log meanwhile. Only a
+#   stretch of at most $pause counts, a sign of life at least that often: an
+#   interrupted turn logs no response, and a session left inside a tool says
+#   nothing for hours.
+# user: your turns on the one shared clock, in the project of the earlier event.
+# active: the time in which either was there, overlapping time once. So claude
+#   and user are each at most active, and their sum may be more.
+#
+# The reports and {today} stay on the shared clock (split_by_project), where
+# every stretch goes to one project only.
+
+# input: events sorted by time -> [{p, k: "c" or "u", s, e}]
+def stretches($pause):
+  (mark_alone($pause) as $a
+   | [ range(1; $a|length) as $i | $a[$i-1] as $p
+       | select($a[$i].t > $p.t and is_user_turn($a; $i) and (is_idle($a; $i; $pause) | not))
+       | {p: $p.p, k: "u", s: $p.t, e: $a[$i].t} ])
+  + [ group_by(.s)[] | . as $a | range(1; length) as $i
+      | $a[$i-1] as $p | $a[$i] as $q
+      | select($p.e != "response" and $p.e != "start" and $q.e != "start"
+               and $q.t > $p.t and $q.t - $p.t <= $pause)
+      | {p: $p.p, k: "c", s: $p.t, e: $q.t} ];
+def covered:
+  map([.s, .e]) | sort
   | reduce .[] as $iv ({sum: 0, end: 0};
       if $iv[1] > .end
       then .sum += $iv[1] - ([$iv[0], .end] | max) | .end = $iv[1]
       else . end)
   | .sum;
-
-# Totals only: {path: seconds}. Shape kept for its existing callers.
-def active_by_project($pause):
-  split_by_project($pause) | map_values(.active);'
+def figures:
+  {claude: map(select(.k == "c")) | covered,
+   user: map(select(.k == "u")) | covered,
+   active: covered};
+def project_figures($pause; $root; $fold):
+  [ stretches($pause)[] | select(in_project($root; $fold)) ] | figures;
+# What rotation and the week keep, one {p, claude, user, active} per path. The
+# paths of one repository ($groups: path -> root) are counted one after the
+# other, the root first, each with what it ADDS to those before: their sum is
+# the time of the repository, overlapping time once.
+def split_rule($pause; $groups):
+  . as $a
+  | (stretches($pause) | group_by(.p // "") | map({key: (.[0].p // ""), value: .}) | from_entries) as $by
+  | [ $a[] | .p // "" ] | unique | group_by($groups[.] // .)[]
+  | ($groups[.[0]] // .[0]) as $root
+  | foreach sort_by(. != $root, .)[] as $p
+      ({all: [], was: {claude: 0, user: 0, active: 0}};
+       .all += ($by[$p] // []) | (.all | figures) as $f
+       | .out = {p: $p, claude: ($f.claude - .was.claude), user: ($f.user - .was.user), active: ($f.active - .was.active)}
+       | .was = $f;
+       .out);'
 
 # Phase breakdown — five categories
 # Pre-computes away spans, then classifies each gap by whether it falls
@@ -1520,21 +1539,44 @@ _current_session_id() {
     done < <(tail -50 "$LOGFILE" 2>/dev/null | _tac || true)
 }
 
+# Paths on stdin, one a line -> JSON {path: root of its repository}, for
+# split_rule. Only paths inside their root's folder are put together; with the
+# git anchor off, or outside a repository, a path stands for itself.
+_path_groups() {
+    local p r best n=0 i=0
+    local -a paths roots
+    while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        paths[$i]="$p"; i=$(( i + 1 ))
+        _project_root_v "$p"
+        [ "$_V_ANCHORED" = true ] && { roots[$n]="$_V"; n=$(( n + 1 )); }
+    done
+    local j k
+    for (( j = 0; j < i; j++ )); do
+        p="${paths[$j]}" best=""
+        for (( k = 0; k < n; k++ )); do
+            r="${roots[$k]}"
+            [[ "$p" == "$r" || "$p" == "$r"/* ]] && [ "${#r}" -gt "${#best}" ] && best="$r"
+        done
+        printf '%s\t%s\n' "$p" "${best:-$p}"
+    done | jq -Rn '[inputs | split("\t") | {key: .[0], value: .[1]}] | from_entries'
+}
+
 # ============================================================
 # Week and month of a project ({week_project}, {month_project})
 # ============================================================
 # The days before today are summed once, per day and path, and kept in
 # .days_cache; a draw only adds them up. A day is summed from its events, by the
-# rule of the total (split_by_project), each day by itself as daily rotation
+# rule of the total (split_rule), each day by itself as daily rotation
 # does it. Built in the background, never during a draw.
 #
-# .days_cache: "v1 <built on> <days from> <pause> <oldest event on file>", then
+# .days_cache: "v2 <built on> <days from> <pause> <oldest event on file>", then
 # one "day TAB seconds TAB path" per line.
 _days_build() { # today (date), its midnight, first day needed (date), cache
     local today="$1" today_ts="$2" need="$3" cache="$4" start="$3" keep="" first
     local v built from pause rest
     if [ -f "$cache" ] && read -r v built from pause rest < "$cache" \
-       && [ "$v" = v1 ] && [ "$pause" = "$PAUSE_THRESHOLD" ] && ! [[ "$from" > "$need" ]]; then
+       && [ "$v" = v2 ] && [ "$pause" = "$PAUSE_THRESHOLD" ] && ! [[ "$from" > "$need" ]]; then
         start="$built"
         keep=$(awk -F '\t' -v a="$need" -v b="$built" 'NR > 1 && $1 >= a && $1 < b' "$cache")
     fi
@@ -1552,35 +1594,20 @@ _days_build() { # today (date), its midnight, first day needed (date), cache
     first=$( for f in "$LOGDIR"/activity-*.jsonl "$LOGFILE"; do
                  [ -f "$f" ] && grep -a -m 1 '^{"t":' "$f"
              done | cut -c 6-15 | sort | head -n 1 )
-    local rows
-    rows=$(set -o pipefail
-        cat "${files[@]}" | { grep -a '^{"t":' || true; } | sort -u \
-        | jq -nRr --argjson from "$start_ts" --argjson to "$today_ts" --argjson pause "$PAUSE_THRESHOLD" '
-            reduce (inputs | fromjson? | select(.t >= $from and .t < $to)) as $e
-              ({prev: null, day: null, wait: [], sum: {}};
-               ($e.t | strflocaltime("%Y-%m-%d")) as $d
-               | if .day != $d then .wait = [] | .prev = null else . end
-               # a wait ended by a message nobody typed is yours only when you
-               # write within $pause of its start (mark_alone)
-               | if $e.e == "prompt" then
-                   reduce .wait[] as $w (.;
-                     if $e.t - $w.t <= $pause then .sum[$w.k] += $w.g else . end)
-                   | .wait = []
-                 else . end
-               | .prev as $p
-               | if $p != null and $e.t > $p.t then
-                   ($e.t - $p.t) as $g | ($d + "\t" + $p.p) as $k
-                   | if ($p.e == "response" or $p.e == "start") then
-                       if $g > $pause then .
-                       elif $e.e == "auto" then .wait += [{t: $p.t, k: $k, g: $g}]
-                       else .sum[$k] += $g end
-                     else .sum[$k] += $g end
-                 else . end
-               | .prev = $e | .day = $d)
-            | .sum | to_entries[]
-            | (.key | split("\t")) as $k | "\($k[0])\t\(.value)\t\($k[1])"
-        ') || return 1
-    { printf 'v1 %s %s %s %s\n' "$today" "$need" "$PAUSE_THRESHOLD" "${first:-0}"
+    local rows events="${cache}.events.$$" groups
+    cat "${files[@]}" | { grep -a '^{"t":' || true; } | sort -u > "$events" || return 1
+    groups=$(jq -nRr 'inputs | fromjson? | .p // empty' "$events" | sort -u | _path_groups)
+    rows=$(jq -nRr --argjson from "$start_ts" --argjson to "$today_ts" --argjson pause "$PAUSE_THRESHOLD" --argjson groups "${groups:-null}" "
+        ${JQ_CALC}
+        [inputs | fromjson? | select(.t >= \$from and .t < \$to)]
+        | group_by(.t | strflocaltime(\"%Y-%m-%d\"))[]
+        | (.[0].t | strflocaltime(\"%Y-%m-%d\")) as \$d
+        | split_rule(\$pause; \$groups // {})
+        | select(.active > 0)
+        | \"\(\$d)\t\(.active)\t\(.p)\"
+    " "$events") || { rm -f "$events"; return 1; }
+    rm -f "$events"
+    { printf 'v2 %s %s %s %s\n' "$today" "$need" "$PAUSE_THRESHOLD" "${first:-0}"
       [ -n "$keep" ] && printf '%s\n' "$keep"
       [ -n "$rows" ] && printf '%s\n' "$rows"
       :
@@ -1601,7 +1628,7 @@ _period_totals_v() { # root, fold, today's seconds, today's midnight, now
     local v built from pause first
     _WEEK="…" _MONTH="…"
     if ! { [ -f "$cache" ] && read -r v built from pause first < "$cache" \
-           && [ "$v" = v1 ] && [ "$built" = "$today" ] && [ "$pause" = "$PAUSE_THRESHOLD" ] \
+           && [ "$v" = v2 ] && [ "$built" = "$today" ] && [ "$pause" = "$PAUSE_THRESHOLD" ] \
            && ! [[ "$from" > "$need" ]]; }; then
         # at most one build a minute, so a failing one cannot pile up
         _mtime_v "${cache}.try"
@@ -1651,8 +1678,8 @@ mode_statusline() {
         | (\$all | map(select(.s == \$sid)) | sort_by(.t)) as \$session
         | (\$all | map(select(.t >= \$since)) | sort_by(.t)) as \$today
         | (\$all | sort_by(.t)) as \$stream
-        | (\$today | active_in(\$pause; \$proot; \$pfold)) as \$tp
-        | (\$stream | active_in(\$pause; \$proot; \$pfold)) as \$tot
+        | (\$today | project_figures(\$pause; \$proot; \$pfold)) as \$tp
+        | (\$stream | project_figures(\$pause; \$proot; \$pfold)) as \$tot
         | [\$raw[] | select(.type == \"summary\") | select(in_project(\$proot; \$pfold))] as \$sums
         | (\$today | away_spans(\$pause; \$credit)) as \$away
         | {
@@ -1669,7 +1696,7 @@ mode_statusline() {
             today_first_t: (\$today | if length > 0 then .[0].t else 0 end),
             today_active: (\$today | calc_active(\$pause)),
             today_project_active: \$tp.active,
-            today_project_split: {claude: (\$today | claude_at_work(\$pause; \$proot; \$pfold)), user: \$tp.user},
+            today_project_split: {claude: \$tp.claude, user: \$tp.user},
             project_total_active: (\$tot.active + ([\$sums[] | .active] | add // 0)),
             project_total_split: {
                 claude: (\$tot.claude + ([\$sums[] | .claude // 0] | add // 0)),
@@ -3973,44 +4000,30 @@ _do_rotate_copy() {
     fi
     [ -z "$old_entries" ] && return
 
-    # Generate per-project summaries BEFORE archiving.
+    # Generate per-project summaries BEFORE archiving: they REPLACE the events,
+    # so what they miss or double cannot be repaired later.
     #
-    # Through split_by_project — the SAME rule every read path uses (:404) —
-    # never a per-project slice. This shape used to be
-    # `group_by(.p) | map(sort_by(.t) | calc_active)`, which walks each
-    # project's own events as if they were adjacent in time: the interval
-    # between two of them is every second the session spent in other repos, and
-    # the slice bills all of it here. is_idle suppresses a gap only when its
-    # predecessor is `response` or `start`, so a session that moves away
-    # mid-tool bills its whole absence to the project it left.
+    # By split_rule, the rule of the project's figures on the line. Summaries
+    # stored by an earlier version (the shared clock) stay as they are.
     #
-    # It is worse here than on any read path, which is why the writer is the
-    # gate on AUTO_ROTATE rather than hygiene: a summary record REPLACES the
-    # events it summarises, so the inflated number is permanent — `f40e104`
-    # fixed the readers, and a reader cannot repair a value mis-computed at
-    # write time.
-    #
-    # The `select(.t < $since)` prefix is a TIME prefix, not a slice: every
-    # excluded event is later than every included one, so events adjacent in
-    # the prefix are still adjacent in time. Only per-project slicing breaks
-    # the rule.
+    # The `select(.t < $since)` prefix is a TIME prefix, not a slice by project:
+    # events adjacent in it are adjacent in time.
     #
     # The key stays the raw `.p`, exactly as the event records carry it — the
-    # read path folds keys by path containment at read time (in_project, :1187)
-    # and must keep answering for summaries the same way it answers for events.
-    local summaries summary_error=""
-    summaries=$(_safe_log "$snap" | jq -sc --argjson since "$ROTATE_CUTOFF" --argjson pause "$PAUSE_THRESHOLD" "
+    # read path folds keys by path containment at read time (in_project).
+    local summaries summary_error="" groups
+    groups=$(echo "$old_entries" | jq -r '.p // empty' 2>/dev/null | sort -u | _path_groups)
+    summaries=$(_safe_log "$snap" | jq -sc --argjson since "$ROTATE_CUTOFF" --argjson pause "$PAUSE_THRESHOLD" --argjson groups "${groups:-null}" "
         ${JQ_CALC}
         [.[] | select((.type // null) == null) | select(.t < \$since)]
         | sort_by(.t)
-        | split_by_project(\$pause)
-        | to_entries[]
+        | split_rule(\$pause; \$groups // {})
         | {
             type: \"summary\",
-            p: .key,
-            active: .value.active,
-            claude: .value.claude,
-            user: .value.user,
+            p: .p,
+            active: .active,
+            claude: .claude,
+            user: .user,
             period: \"$ROTATE_SUFFIX\"
         }
     " 2>/dev/null) || summary_error="true"
@@ -4414,10 +4427,10 @@ Statusline token reference:
 
   Time (from activity log)
     ⏱              status icon
-    today 2h32m    today's active time for this project (Claude + You)
+    today 2h32m    today's time in which a session of this project or you in
+                   it were at work, overlapping time once
     🤖55m           today's time in which at least one session of this project
-                   was at work (side by side counted once; can exceed
-                   "today", see the README)
+                   was at work (side by side counted once)
     👤1h37m         today's your active time for this project
     total 8h30m    all-time total for this project
     🤖 total       all-time Claude work for this project

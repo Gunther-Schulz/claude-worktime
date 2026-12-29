@@ -125,6 +125,8 @@ ev $(( T +    0 )) "$REPO"   start        # +60 user   -> repo
 ev $(( T +   60 )) "$REPO"   prompt       # +60 claude -> repo
 ev $(( T +  120 )) "$REPO"   tool_start   # +60 claude -> repo   (leaves mid-tool)
 ev $(( T +  180 )) "$OTHER"  prompt       # +7020      -> other
+# signs of life in the other project, or its long stretch would not count
+for i in $(seq 780 600 6780); do ev $(( T + i )) "$OTHER" tool_end; done
 ev $(( T + 7200 )) "$OTHER"  tool_end     # +60        -> other
 ev $(( T + 7260 )) "$REPO"   prompt       # +60 claude -> repo
 ev $(( T + 7320 )) "$REPO"   response     # +60 user   -> repo

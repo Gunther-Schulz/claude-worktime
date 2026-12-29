@@ -14,7 +14,7 @@
 #   {week_project}   — this week (Monday on) for this project, today included
 #   {month_project}  — this month for this project, today included
 #   {today_claude}   — today's time with at least one session of this project at
-#                      work (side by side counted once; can exceed {today_project})
+#                      work (side by side counted once)
 #   {today_you}      — today's your active time for current project
 #   {project_total}  — all-time total for current project (across all days)
 #   {total_claude}   — all-time Claude work time for current project

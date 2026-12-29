@@ -39,7 +39,7 @@ line() { # cwd project_dir
 }
 
 : > "$LOG"
-ev 0 "$A" prompt; ev 20 "$A" response; ev 21 "$B" prompt; ev 24 "$B" response
+ev 0 "$A" prompt; ev 10 "$A" tool_end; ev 20 "$A" response; ev 21 "$B" prompt; ev 24 "$B" response
 check "in the start folder" "home-repo 21m" "$(line "$A" "$A")"
 check "moved to another repo, the line stays" "home-repo 21m" "$(line "$B" "$A")"
 check "no start folder given: follows the cwd" "other-repo 3m" "$(line "$B")"

@@ -80,11 +80,11 @@ A time of 100 hours or more is shown without its minutes (`132h`); the reports k
 
 A day is summed from its stored events, so the figures reach back as far as the daily archives do (`ARCHIVE_RETAIN_DAYS`, 730 days). A day without work counts nothing. Where the oldest event on file is younger than the start of the week or month (a new installation, a short retention), the figure is shown with `≥`. An archive deleted from the middle is not noticed. Each day is summed by itself: a turn that runs over midnight loses the one stretch across it.
 
-#### The two clocks
+#### What the project figures mean
 
-`🤖` behind **today** answers "how long was Claude at work on this project": the time in which at least one of its sessions was in a turn, sessions running side by side counted once, whatever sessions of other projects did meanwhile. A stretch counts while the session gives a sign of life at least every `PAUSE_THRESHOLD` (15 minutes): a short wait for a permission counts as work, a turn left standing for hours does not, and neither does one single tool that runs silently for longer than that.
+For the current project, `today`, `total`, week and month are the time in which a session of the project **or you in it** were at work, overlapping time counted once; `🤖` (at least one session at work) and `👤` (your turns) are each at most that, and their sum may be more. **The way of counting changed with this version** (before, all sessions shared one clock), and totals stored by an earlier version stay as they were counted.
 
-Everything else (`today` itself, `👤`, `total` and its parts, `--summary`, `--breakdown` and the other reports) runs on **one shared clock**: each stretch of time goes to the project of the last event, whoever caused it, so all projects together never exceed the time that passed. So `today` is **not** `🤖` + `👤` as soon as sessions run side by side: `🤖` can be larger than `today`, a part of `👤` can fall into time in which a session was still working, and today's `🤖` can exceed `{total_claude}`. With one session at a time the figures agree.
+`🤖` counts a stretch while the session gives a sign of life at least every `PAUSE_THRESHOLD` (15 minutes): a short wait for a permission counts, a turn left standing for hours does not, and neither does one single tool that runs silently for longer. `{today}` over all projects, the day bar and the reports (`--summary`, `--breakdown`, …) stay on the one shared clock, where each stretch of time goes to one project only; so a project's figure on the line can be larger than in a report, or than `{today}`.
 
 **Line 2 — Your day** (cross-session):
 ```
@@ -242,8 +242,8 @@ A commented-out template with all options is created on install.
 | `{today_wall}` | Wall clock span of today (first event to now) |
 | `{today_start}` | Start time today (e.g. `08:22`) |
 | `{today_now}` | Clock time at the last render (e.g. `19:25`) — the staleness anchor, see below |
-| `{today_project}` | Today's total for current project (Claude + You) |
-| `{today_claude}` | Time today in which at least one session of the current project was at work; sessions side by side count once. See [the two clocks](#the-two-clocks) |
+| `{today_project}` | Today's time of the current project: a session or you, overlapping time once (see [what the figures mean](#what-the-project-figures-mean)) |
+| `{today_claude}` | Time today in which at least one session of the current project was at work; sessions side by side count once. See [the two clocks](#what-the-project-figures-mean) |
 | `{today_you}` | Today's your active time for current project |
 | `{week_project}` | This week (from Monday) for the current project, today included; see [week and month](#week-and-month) |
 | `{month_project}` | This calendar month for the current project, today included |
