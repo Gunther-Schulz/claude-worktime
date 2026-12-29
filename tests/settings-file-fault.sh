@@ -54,40 +54,49 @@ ok "the folder of the log, further down, still counts" "$(ls "$TMP/data/activity
 { cat "$TMP/head"; echo 'RATE_7D_PROJ_MIN_DAYS="1,5"'; } > "$C"; fault "a comma in a number" 'line 4 (RATE_7D_PROJ_MIN_DAYS)'
 { cat "$TMP/head"; echo 'AUTO_ROTATE=on'; } > "$C"; fault "a switch that is neither true nor false" 'line 4 (AUTO_ROTATE)'
 { cat "$TMP/head"; echo 'STATUSLINE_1=PROJECT TODAY'; } > "$C"; fault "a missing pair of quotes" 'line 4 (STATUSLINE_1)'
-{ cat "$TMP/head"; echo 'if true; then'; } > "$C"; fault "an open if" 'other lines not used (1, from line 4)'
-{ cat "$TMP/head"; echo 'exit 3'; } > "$C"; fault "a file that ends the program" 'other lines not used (1, from line 4)'
-{ cat "$TMP/head"; echo 'HOME_ORG="$NOT_SET_ANYWHERE"'; echo 'X=$(exit 3)'; } > "$C"; fault "an unknown variable" '*'
-{ cat "$TMP/head"; echo 'X="a"; exit 3'; } > "$C"
-ok "nothing helps: the hooks still record, with the defaults" "$(hooks) $(ls "$DEF")" '000000 6*activity.jsonl*'
-ok "nothing helps: the line says so" "$(line)" '*today *fault in config.sh: it ends the program*'
+{ cat "$TMP/head"; echo 'if true; then'; } > "$C"; fault "an open if" 'line 4'
+{ cat "$TMP/head"; echo 'exit 3'; } > "$C"; fault "a file that ends the program" 'line 4'
+{ cat "$TMP/head"; echo 'HOME_ORG="$NOT_SET_ANYWHERE"'; echo 'X=$(exit 3)'; } > "$C"; fault "an unknown variable" 'line 4 (HOME_ORG), line 5 (X)'
+{ cat "$TMP/head"; echo 'UID=5'; echo 'exit 3'; } > "$C"
+ok "a name bash keeps for itself: the hooks still record" "$(hooks)" '000000 6'
+ok "and the line says so" "$(line)" '*today *fault in config.sh: *'
 if [ "$(id -u)" -ne 0 ]; then
   cp "$TMP/head" "$C"; chmod 000 "$C"; fault "a file that cannot be read" 'cannot be read'; chmod 600 "$C"
 fi
 
-# what stands in an if or over several lines goes with the rest of the file
-cond=$(printf '%s\n' 'USAGE_FETCH_INTERVAL=0' 'if [ -n "$HOME" ]; then' "  DATADIR=\"$TMP/data\"" 'fi' 'GROUP_MODEL="{model}' '  {effort}"')
+# beside a fault only plain settings count, and no command of the file is run by the
+# second reading: what stood before the fault ran once, in the first
 in_data() { hooks >/dev/null; [ -f "$TMP/data/activity.jsonl" ] && echo data; [ -f "$DEF/activity.jsonl" ] && echo default; }
-{ printf '%s\n' "$cond"; echo 'NO_SUCH_COMMAND_x 1'; } > "$C"
-ok "a command that fails: a folder set in an if counts" "$(in_data)" data
-ok "and only the command is named" "$(check)" $'*fault in config.sh: line 7\n*'
-{ printf '%s\n' "$cond" | head -4; echo 'PAUSE_THRESHOLD = 1200'; } > "$C"
-fault "a slip beside an if" 'line 5 (PAUSE_THRESHOLD)'
-ok "the folder set in the if counts" "$(in_data)" data
-ok "nothing else is named" "$(check)" $'*fault in config.sh: line 5 (PAUSE_THRESHOLD)\n*'
-{ printf '%s\n' "$cond" | head -4; echo 'HOME_ORG="w'; } > "$C"
-ok "an open quote beside an if: the folder counts" "$(in_data)" data
-{ printf '%s\n' "$cond"; echo 'HOME_ORG="w'; } > "$C"
-fault "an open quote and a value over two lines" '*THE FOLDER OF THE RECORDS*'
-ok "not certain where the folder is: said, with the line" "$(check)" '*line 3 (DATADIR)*FOLDER*recording to '"$DEF"'*'
-{ echo '[ 1 = 1 ] && DATADIR=/x'; echo 'A="b'; echo 'c"'; echo 'D="e'; } > "$C"
-ok "a folder set behind a condition is named too" "$(check)" '*line 1 (DATADIR)*FOLDER*'
-ok "other lines not used are counted" "$(check)" '*other lines not used (2, from line 1)*'
-{ cat "$TMP/head"; echo 'exit 3'; } > "$C"
-ok "a file that ends the program: the folder at a line's start counts" "$(in_data) $(check | grep -c FOLDER)" 'data 0'
+mark="$TMP/ran"
+{ cat "$TMP/head"; printf '%s\n' 'cd /nosuchdir' "echo x >> '$mark'" "A=\$(echo x >> '$mark')" "B=\"\`echo x >> '$mark'\`\"" "C=1; echo x >> '$mark'" "D=1 touch '$mark'" "E=\${F:=\$(touch '$mark')}" "if true; then echo x >> '$mark'; fi" "[ 1 = 1 ] && touch '$mark'" "G=(\$(touch '$mark'))" "H=1 & touch '$mark'" 'HOME_ORG="w"  # mine'; } > "$C"
+ok "a command failed: the ones after it do not run" "$(hooks; [ -e "$mark" ] && echo RAN)" '000000 6'
+ok "they are named, the first by line" "$(check; [ -e "$mark" ] && echo RAN)" $'*: line 4, line 5, line 6 (A), line 7 (B), line 8 (C), 6 more\n*met.'
+ok "a plain setting after them counts" "$(bash "$SCRIPT" --today 2>/dev/null)" '*Project: a'
+
+for d in declare export readonly 'declare -r'; do
+  { echo "$d DATADIR=\"$TMP/data\""; echo 'PAUSE_THRESHOLD = 1200'; } > "$C"
+  ok "$d DATADIR beside a fault counts" "$(in_data) $(check | grep -c FOLDER)" 'data 0'
+done
+folder() { ok "$1: records in the default folder, said with its name" "$(in_data) $(check)" "default *$2*THE FOLDER OF THE RECORDS*recording to $DEF"$'\n*'; }
+{ printf '%s\n' 'if [ -n "$HOME" ]; then' "  DATADIR=\"$TMP/data\"" 'fi' 'PAUSE_THRESHOLD = 1200'; } > "$C"; folder "a folder in an if" 'line 2 (DATADIR)'
+{ echo "[ 1 = 1 ] && DATADIR=$TMP/data"; echo 'D="e'; } > "$C"; folder "a folder behind a condition" 'line 1 (DATADIR)'
+{ echo "DATADIR=\"\$(echo $TMP/data)\""; echo 'D="e'; } > "$C"; folder "a folder from a command" 'line 1 (DATADIR)'
+{ printf '%s\n' a b c d e f; echo "declare -x -r DATADIR=$TMP/data"; } > "$C"; folder "a folder far down" '2 more'
+{ printf '%s\n' '. ./other.sh' 'D="e'; } > "$C"; folder "another file read in" 'line 1'
+{ printf '%s\n' "if [ \"\$HOME\" = x ]; then" "DATADIR=\"$TMP/data\"" 'fi' 'D="e'; } > "$C"
+ok "a folder at a line's start inside an if: counts, but said" "$(in_data) $(check)" "data *FOLDER*recording to $TMP/data"$'\n*'
+{ echo "DATADIR=\"\${HOME}/r\" # mine"; echo 'exit 3'; } > "$C"; hooks >/dev/null
+ok "a folder made of a name counts" "$(ls "$HOME/r/activity.jsonl") $(check | grep -c FOLDER)" "$HOME/r/activity.jsonl 0"
+{ cat "$TMP/head"; printf "%s\r\n" 'HOME_ORG="w"' '' 'PAUSE_THRESHOLD=1200'; } > "$C"
+ok "line ends of Windows are no fault" "$(hooks) $(check)" '000000 6*settings  ✓*'
 
 # readonly: nothing may be written to it later
-for v in PAUSE_THRESHOLD=20min COLOR_NORMAL=green COLOR_DEFAULT=red AUTO_ROTATE=on LOGDIR=/x RATE_7D_PROJ_MIN_SECONDS=1; do
+for v in PAUSE_THRESHOLD=20min AUTO_ROTATE=on; do
   { cat "$TMP/head"; echo "readonly $v"; } > "$C"; fault "readonly $v" "*(${v%%=*})"
+done
+for v in COLOR_NORMAL=green COLOR_DEFAULT=red LOGDIR=/x RATE_7D_PROJ_MIN_SECONDS=1; do
+  { cat "$TMP/head"; echo "readonly $v"; } > "$C"
+  ok "readonly $v: recorded, the line there, no fault" "$(hooks) $(line) $(check)" '000000 6*today *settings  ✓*'
 done
 { cat "$TMP/head"; echo 'readonly PAUSE_THRESHOLD=1200'; } > "$C"
 ok "a sound readonly setting is no fault" "$(hooks) $(check)" '000000 6*settings  ✓*'

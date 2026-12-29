@@ -327,97 +327,48 @@ COLD_FRESH_SECS=900      # the ❄ token shows in cyan for this long after a
                           # rewrite, then dims to gray so an old value recedes
 
 # --- Reading the settings file ----------------------------------------------
-# A slip in it must cost no more than the setting it stands in: the hooks read it
-# too, and a script that dies here records nothing, without a word. A sound file is
-# sourced as it is. If anything in it ends the script, up to where its values are
-# used below, the trap starts the script again with the next, more careful reading:
-#   whole  as one text, so an `if` or a value over several lines holds, going on
-#          after a command that fails; if it is no bash (an open quote), without the
-#          settings that are none by themselves. Only where it is certain which
-#          lines to leave out; else at once the next.
-#   lines  each NAME=value at the start of a line, by itself; the rest is left out.
-#   skip   nothing of the file.
-# _CONFIG_FAULT says where: "line 12 (PAUSE_THRESHOLD)"; "" = no fault.
+# A slip in it must cost no more than what it stands in: the hooks read it too, and
+# a script that dies here records nothing, without a word. A sound file is sourced
+# as it is. If anything in it ends the script, up to where its values are used
+# below, the trap starts the script again, and then only plain settings count: a
+# NAME=value that stands whole at the start of a line. Nothing else of the file is
+# run again, whatever it is; what is not used is named. If that ends the script
+# too (a name bash keeps for itself), nothing of the file is used.
+# _CONFIG_FAULT says what: "line 12 (PAUSE_THRESHOLD), line 14"; "" = no fault.
 _CONFIG_FAULT=""
-_config_fault() { # each only once
-    case ", $_CONFIG_FAULT, " in *", $1, "*) return 0 ;; esac
-    _CONFIG_FAULT="${_CONFIG_FAULT:+$_CONFIG_FAULT, }$1"
-}
+_config_fault() { _CONFIG_FAULT="${_CONFIG_FAULT:+$_CONFIG_FAULT, }$1"; }
 _config_again() {
     exec 2>&7 7>&-
-    local next=whole
-    case "$_config_how" in whole) next=lines ;; lines) next=skip ;; esac
+    local next=lines; [ "$_config_how" = lines ] && next=skip
     _CW_CONFIG_HOW=$next exec "${BASH:-bash}" "$0" ${_config_args[@]+"${_config_args[@]}"}
 }
-_config_set='^[[:space:]]*((export|readonly|declare|typeset)[[:space:]]+(-[A-Za-z]+[[:space:]]+)*)?([A-Za-z_][A-Za-z0-9_]*)='
-_config_gap='^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]+='
-_config_name_v() { # line, its number -> _V: "line 12 (NAME)"
-    _V="line $2"
-    if [[ $1 =~ $_config_set ]]; then _V="$_V (${BASH_REMATCH[4]})"
-    elif [[ $1 =~ $_config_gap ]]; then _V="$_V (${BASH_REMATCH[1]})"; fi
-}
-# Is $1 bash, by itself? Only parsed (as the body of a function), nothing runs.
-_config_parses() { eval "_config_probe() {
-$1
-}"; }
-_config_text_v() { # -> _ctext, _cbad (what was left out); 1 = not certain what to
-    local _cl _cn=0 _cq _V=""
-    _ctext=$(tr -d '\r' < "$CONFIGFILE"); _cbad=""
-    printf '%s\n' "$_ctext" | "${BASH:-bash}" -n && return 0
-    _ctext=""
-    while IFS= read -r _cl <&5 || [ -n "$_cl" ]; do
-        _cn=$(( _cn + 1 )); _cl="${_cl%$'\r'}"
-        case "$_cl" in ''|'#'*) ;; *)
-            if [[ $_cl =~ $_config_gap ]] || { [[ $_cl =~ $_config_set ]] && ! _config_parses "$_cl"; }; then
-                _config_name_v "$_cl" "$_cn"; _cbad="${_cbad:+$_cbad, }$_V"; _cl=""
-            elif ! _config_parses "$_cl"; then
-                # half of something: with an odd quote it may be the rest of a value
-                # over several lines, and taking out its start would turn the quotes round
-                _cq="${_cl//[!\"]/}"; [ $(( ${#_cq} % 2 )) -eq 0 ] || return 1
-                _cq="${_cl//[!\']/}"; [ $(( ${#_cq} % 2 )) -eq 0 ] || return 1
-            fi ;;
-        esac
-        _ctext="$_ctext$_cl
-"
-    done 5< "$CONFIGFILE"
-    printf '%s' "$_ctext" | "${BASH:-bash}" -n
-}
-# Not to be called before || or in an if: there no command counts as failed.
-_config_whole() {
-    [ -n "$_cbad" ] && _config_fault "$_cbad"
-    set -E
-    trap '_config_failed $(( LINENO - _config_base + 1 ))' ERR
-    eval "_config_base=\$LINENO; $_ctext
-:"
-    trap - ERR; set +E
-    [ -n "$_CONFIG_FAULT" ] || _config_fault "a command in it fails"
-}
-_config_failed() { # number of the line whose command failed
-    local _V=""
-    _config_name_v "$(sed -n "${1}p" "$CONFIGFILE")" "$1"; _config_fault "$_V"
-}
 _config_lines() {
-    local _cl _cn=0 _cleft=0 _cfirst="" _V=""
+    local _cl _cn=0 _cout=0 _cother="" _cname
+    # a value: quoted or a bare word, with $NAME and ${NAME} but nothing that could
+    # run a command; before it export, readonly or declare, after it a comment
+    local _cvar='\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\}'
+    local _cplain="^((export|readonly|declare|typeset)[[:space:]]+(-[rxg]+[[:space:]]+)?)?([A-Za-z_][A-Za-z0-9_]*)=(\"([^\"\\\`\$]|\\\\.|$_cvar)*\"|'[^']*'|([^][:space:]\"'\\\`\$;&|<>(){}[]|$_cvar)*)[[:space:]]*([[:space:]]#.*)?\$"
+    local _cset='(^|[^A-Za-z0-9_${])([A-Z][A-Z0-9_]*)[[:space:]]*='
     while IFS= read -r _cl <&5 || [ -n "$_cl" ]; do
         _cn=$(( _cn + 1 )); _cl="${_cl%$'\r'}"
-        case "$_cl" in [A-Za-z_]*=*)
-            if [[ $_cl =~ $_config_set ]]; then
-                case "${BASH_REMATCH[2]}" in ''|export)
-                    if ! eval "$_cl"; then _config_name_v "$_cl" "$_cn"; _config_fault "$_V"; fi
-                    continue ;;
-                esac
-            fi ;;
-        esac
         [[ $_cl =~ ^[[:space:]]*(#.*)?$ ]] && continue
-        _config_name_v "$_cl" "$_cn"
-        case "$_V" in
-            *'('*) _config_fault "$_V" ;;
-            *)  _cleft=$(( _cleft + 1 )); _cfirst="${_cfirst:-$_cn}"
-                [[ $_cl == *DATADIR=* ]] && _config_fault "$_V (DATADIR)" ;;
-        esac
+        if [[ $_cl =~ $_cplain ]]; then
+            _cl="${_cl#"${BASH_REMATCH[1]}"}"; _cname="${BASH_REMATCH[4]}"
+            # a name in it without a value would leave half a value
+            if [[ $_cl != *\$* ]] || ( set -u; eval "$_cl" ); then
+                eval "$_cl"
+                # after a line that is no setting it may stand in an `if`
+                [ "$_cname$_cother" = DATADIRother ] && _config_folder=unsure
+                continue
+            fi
+        fi
+        case "$_cl" in *DATADIR*|'. '*|source\ *) _config_folder=unsure ;; esac
+        _cname=""
+        if [[ $_cl =~ $_cset ]]; then _cname=" (${BASH_REMATCH[2]})"; fi
+        [[ $_cl =~ ^[A-Za-z0-9_]+[[:space:]]*= ]] || _cother=other
+        _cout=$(( _cout + 1 )); [ "$_cout" -gt 5 ] || _config_fault "line $_cn$_cname"
     done 5< "$CONFIGFILE"
-    [ "$_cleft" -eq 0 ] || _config_fault "other lines not used ($_cleft, from line $_cfirst)"
-    [ -n "$_CONFIG_FAULT" ] || _config_fault "a command in it fails"
+    [ "$_cout" -le 5 ] || _config_fault "$(( _cout - 5 )) more"
 }
 # The settings whose wrong value stops more than themselves: every figure, the
 # whole script (RATE_7D_PROJ_MIN_DAYS goes into awk below), or a command that never
@@ -458,17 +409,13 @@ if [ -f "$CONFIGFILE" ]; then
     exec 2>/dev/null
     [ -r "$CONFIGFILE" ] || _config_how=unreadable
     case "$_config_how" in skip|unreadable) ;; *) trap _config_again EXIT ;; esac
+    _config_folder=""
     case "$_config_how" in
         '')    # shellcheck disable=SC1090 # the person's own file
                source "$CONFIGFILE" ;;
-        whole) set +eu
-               _config_text_v || _config_how=lines
-               if [ "$_config_how" = lines ]; then _config_lines; else _config_whole; fi
-               set -eu ;;
         lines) set +eu; _config_lines; set -eu ;;
-        skip)  _config_fault "it ends the program, no setting is used"
-               if grep -q '^[^#]*DATADIR=' "$CONFIGFILE"; then _config_fault "(DATADIR)"; fi ;;
-        *)     _config_fault "cannot be read" ;;
+        skip)  _config_fault "no line of it can be used"; _config_folder=unsure ;;
+        *)     _config_fault "cannot be read"; _config_folder=unsure ;;
     esac
     _config_value PAUSE_THRESHOLD "${_config_defaults[0]}" number
     _config_value SILENT_WORK_MAX "${_config_defaults[1]}" number
@@ -477,9 +424,8 @@ if [ -f "$CONFIGFILE" ]; then
     _config_value AUTO_ROTATE     "${_config_defaults[4]}" switch
     _config_value RATE_7D_PROJ_MIN_DAYS "${_config_defaults[5]}" decimal
     # the one setting whose loss splits the records
-    case "$_CONFIG_FAULT" in *"(DATADIR)"*|"cannot be read")
-        _CONFIG_FAULT="$_CONFIG_FAULT; THE FOLDER OF THE RECORDS MAY BE THE WRONG ONE, recording to $DATADIR" ;;
-    esac
+    [ -z "$_config_folder" ] \
+        || _CONFIG_FAULT="${_CONFIG_FAULT:+$_CONFIG_FAULT; }THE FOLDER OF THE RECORDS MAY BE THE WRONG ONE, recording to $DATADIR"
 fi
 
 # DATADIR can be overridden in config.sh, so set LOGDIR/LOGFILE after sourcing
