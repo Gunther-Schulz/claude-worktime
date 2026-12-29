@@ -56,9 +56,11 @@ c() { # name settings tokens pct expected-256-color ("" = none)
   else printf 'FAIL: colour, %s -> %s (expected %s)\n' "$1" "${got:-none}" "${5:-none}"; fails=$((fails + 1)); fi
 }
 c "small"                               '{"autoCompactWindow":400000}' 188000 47 ""
-c "80% of the way, still green"         '{"autoCompactWindow":400000}' 294000 74 46
-c "just before it compacts"             '{"autoCompactWindow":400000}' 366000 92 118
-c "same size, full window: same colour" '{}' 366000 37 118
-c "huge"                                '{}' 900000 90 196
+c "the green part has no colour"        '{"autoCompactWindow":400000}' 366000 92 ""
+c "up to 500k none"                     '{}' 499000 50 ""
+c "from 500k yellow"                    '{}' 500000 50 226
+c "then orange"                         '{}' 600000 60 214
+c "huge: red"                           '{}' 900000 90 196
 c "auto-compact off: by percentage"     '{"autoCompactEnabled":false}' 188000 90 196
+c "auto-compact off, low: none"         '{"autoCompactEnabled":false}' 188000 45 ""
 exit "$fails"

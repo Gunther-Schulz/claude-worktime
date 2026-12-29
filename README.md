@@ -452,7 +452,7 @@ COLOR_TIMELINE_WORK="green"       # timeline present-slots
 COLOR_TIMELINE_BREAK="green"      # timeline away-slots (same by default)
 ```
 
-`{context}` is not a flat color: it runs its own green → yellow → orange → red ramp by the size of the session, from `CTX_RAMP_START_K` thousand tokens (default `200`) to fully red at `CTX_RAMP_END_K` (default `900`), whatever its compaction point is. With auto-compact off, or where the size is not known, the ramp goes by percentage instead, from `CTX_RAMP_START` (default `20`) to `CTX_RAMP_END` (default `90`). Below the start it keeps the group color; set a start to `""` to switch that ramp off.
+`{context}` takes a colour of its own only where the size says "look here": yellow → orange → red along a ramp by the size of the session that starts at `CTX_RAMP_START_K` thousand tokens (default `200`, yellow from 500) and is fully red at `CTX_RAMP_END_K` (default `900`), whatever its compaction point is. With auto-compact off, or where the size is not known, the ramp goes by percentage instead, from `CTX_RAMP_START` (default `20`) to `CTX_RAMP_END` (default `90`). In the lower three sevenths of the ramp, and below it, it keeps the group color; set a start to `""` to switch that ramp off.
 
 Presets: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `gray`, `dark-gray`, `light-gray`, `orange`, `pink`, `purple`, `bright-green`, `bright-red`, `bright-yellow`, `bright-blue`, `bright-white`, `dim`, `reset`, `none`. Raw ANSI codes also work.
 

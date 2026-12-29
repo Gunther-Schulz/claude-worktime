@@ -279,10 +279,10 @@ STREAK_CRITICAL=9000   # 2.5h — work streak turns red
 # By size, in thousand tokens: a session that compacts by itself meets no wall,
 # but a big one costs more per message, wherever its limit is set.
 # Below start: default color. Set to "" to disable ramp.
-CTX_RAMP_START_K=200   # start shifting color from green
+CTX_RAMP_START_K=200   # where the ramp begins (yellow from 3/7 of it on)
 CTX_RAMP_END_K=900     # fully red at this size
 # By percentage, where auto-compact is off or the size is not known.
-CTX_RAMP_START=20      # start shifting color from green
+CTX_RAMP_START=20      # where the ramp begins (yellow from 3/7 of it on)
 CTX_RAMP_END=90        # fully red at this %
 COLOR_TIMELINE_WORK="green"    # color for present slots
 COLOR_TIMELINE_BREAK="green"   # color for away slots
@@ -2035,21 +2035,22 @@ mode_statusline() {
                 ctx_of=" of $(( _CTX_LIMIT / 1000 ))k"
             fi
             ctx_of="${ctx_of}${_CTX_OFF}"
-            # Smooth color ramp: green → yellow → orange → red (8-step ANSI 256)
-            # Compressed green range so 50% is clearly yellow, not green
-            # 46(green) 118 190 226(yellow) 214(orange) 208 202 196(red)
+            # Color ramp (ANSI 256): nothing while there is nothing to do, then
+            # 226(yellow) 214(orange) 208 202 196(red), in eighths of the range
             local ramp_at="$ctx_int" ramp_from="${CTX_RAMP_START:-}" ramp_to="${CTX_RAMP_END:-90}"
             if [ -n "$_CTX_LIMIT" ] && [ -z "$_CTX_WALL" ]; then
                 ramp_at=$(( cum_input / 1000 )) ramp_from="${CTX_RAMP_START_K:-}" ramp_to="${CTX_RAMP_END_K:-900}"
             fi
             if [ -n "$ramp_from" ] && [ "$ramp_at" -ge "$ramp_from" ]; then
-                local -a _ctx_ramp=(46 118 190 226 214 208 202 196)
+                local -a _ctx_ramp=("" "" "" 226 214 208 202 196)
                 local ramp_range=$(( ramp_to > ramp_from ? ramp_to - ramp_from : 1 ))
                 local ramp_pos=$(( ramp_at - ramp_from ))
                 [ "$ramp_pos" -gt "$ramp_range" ] && ramp_pos=$ramp_range
                 local idx=$(( ramp_pos * 7 / ramp_range ))
                 [ "$idx" -gt 7 ] && idx=7
-                ctx_color=$'\033[38;5;'"${_ctx_ramp[$idx]}m"
+                # no colour of its own in the green part of the ramp: only
+                # yellow and on say "look here"
+                [ "$idx" -ge 3 ] && ctx_color=$'\033[38;5;'"${_ctx_ramp[$idx]}m"
             fi
             local ctx_str="${ctx_int}%"
             [ -n "$ctx_color" ] && ctx_str="${ctx_color}${ctx_int}%${COLOR_DEFAULT}"
