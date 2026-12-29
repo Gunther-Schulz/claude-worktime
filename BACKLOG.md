@@ -38,6 +38,12 @@ hand for the same reason.
   one runs after it, two extra processes over the whole log. Done when a draw on
   a log with one torn line costs about what it costs on a clean one.
 
+- **`--summary` over weeks is slow with the git anchor on** (6.7 s for two weeks
+  with 1,046 folders, 0.8 s before it followed the line's rule; 1.9 s with the
+  anchor off). Most of it is time in jq, probably `split_rule`, which sums a
+  repository again for each of its folders; not profiled. Done when two weeks take
+  about what they take without the anchor.
+
 - **`{today}`, `{session}` and the streak `▶` still count waiting inside a Claude
   turn** (`calc_active`, the old shared clock); the project's figures and, since
   2026-12-29, the reports do not (`stretches`). So `{today}` can be larger than

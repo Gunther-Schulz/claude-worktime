@@ -54,8 +54,8 @@ ok "the folder of the log, further down, still counts" "$(ls "$TMP/data/activity
 { cat "$TMP/head"; echo 'RATE_7D_PROJ_MIN_DAYS="1,5"'; } > "$C"; fault "a comma in a number" 'line 4 (RATE_7D_PROJ_MIN_DAYS)'
 { cat "$TMP/head"; echo 'AUTO_ROTATE=on'; } > "$C"; fault "a switch that is neither true nor false" 'line 4 (AUTO_ROTATE)'
 { cat "$TMP/head"; echo 'STATUSLINE_1=PROJECT TODAY'; } > "$C"; fault "a missing pair of quotes" 'line 4 (STATUSLINE_1)'
-{ cat "$TMP/head"; echo 'if true; then'; } > "$C"; fault "an open if" 'line [45]'
-{ cat "$TMP/head"; echo 'exit 3'; } > "$C"; fault "a file that ends the program" 'a command in it fails'
+{ cat "$TMP/head"; echo 'if true; then'; } > "$C"; fault "an open if" 'other lines not used (1, from line 4)'
+{ cat "$TMP/head"; echo 'exit 3'; } > "$C"; fault "a file that ends the program" 'other lines not used (1, from line 4)'
 { cat "$TMP/head"; echo 'HOME_ORG="$NOT_SET_ANYWHERE"'; echo 'X=$(exit 3)'; } > "$C"; fault "an unknown variable" '*'
 { cat "$TMP/head"; echo 'X="a"; exit 3'; } > "$C"
 ok "nothing helps: the hooks still record, with the defaults" "$(hooks) $(ls "$DEF")" '000000 6*activity.jsonl*'
@@ -63,6 +63,44 @@ ok "nothing helps: the line says so" "$(line)" '*today *fault in config.sh: it e
 if [ "$(id -u)" -ne 0 ]; then
   cp "$TMP/head" "$C"; chmod 000 "$C"; fault "a file that cannot be read" 'cannot be read'; chmod 600 "$C"
 fi
+
+# what stands in an if or over several lines goes with the rest of the file
+cond=$(printf '%s\n' 'USAGE_FETCH_INTERVAL=0' 'if [ -n "$HOME" ]; then' "  DATADIR=\"$TMP/data\"" 'fi' 'GROUP_MODEL="{model}' '  {effort}"')
+in_data() { hooks >/dev/null; [ -f "$TMP/data/activity.jsonl" ] && echo data; [ -f "$DEF/activity.jsonl" ] && echo default; }
+{ printf '%s\n' "$cond"; echo 'NO_SUCH_COMMAND_x 1'; } > "$C"
+ok "a command that fails: a folder set in an if counts" "$(in_data)" data
+ok "and only the command is named" "$(check)" $'*fault in config.sh: line 7\n*'
+{ printf '%s\n' "$cond" | head -4; echo 'PAUSE_THRESHOLD = 1200'; } > "$C"
+fault "a slip beside an if" 'line 5 (PAUSE_THRESHOLD)'
+ok "the folder set in the if counts" "$(in_data)" data
+ok "nothing else is named" "$(check)" $'*fault in config.sh: line 5 (PAUSE_THRESHOLD)\n*'
+{ printf '%s\n' "$cond" | head -4; echo 'HOME_ORG="w'; } > "$C"
+ok "an open quote beside an if: the folder counts" "$(in_data)" data
+{ printf '%s\n' "$cond"; echo 'HOME_ORG="w'; } > "$C"
+fault "an open quote and a value over two lines" '*THE FOLDER OF THE RECORDS*'
+ok "not certain where the folder is: said, with the line" "$(check)" '*line 3 (DATADIR)*FOLDER*recording to '"$DEF"'*'
+{ echo '[ 1 = 1 ] && DATADIR=/x'; echo 'A="b'; echo 'c"'; echo 'D="e'; } > "$C"
+ok "a folder set behind a condition is named too" "$(check)" '*line 1 (DATADIR)*FOLDER*'
+ok "other lines not used are counted" "$(check)" '*other lines not used (2, from line 1)*'
+{ cat "$TMP/head"; echo 'exit 3'; } > "$C"
+ok "a file that ends the program: the folder at a line's start counts" "$(in_data) $(check | grep -c FOLDER)" 'data 0'
+
+# readonly: nothing may be written to it later
+for v in PAUSE_THRESHOLD=20min COLOR_NORMAL=green COLOR_DEFAULT=red AUTO_ROTATE=on LOGDIR=/x RATE_7D_PROJ_MIN_SECONDS=1; do
+  { cat "$TMP/head"; echo "readonly $v"; } > "$C"; fault "readonly $v" "*(${v%%=*})"
+done
+{ cat "$TMP/head"; echo 'readonly PAUSE_THRESHOLD=1200'; } > "$C"
+ok "a sound readonly setting is no fault" "$(hooks) $(check)" '000000 6*settings  ✓*'
+
+# numbers that worked before config.sh was checked
+printf '{"t":%d,"p":"/w/a","s":"n","e":"response"}\n{"t":%d,"p":"/w/a","s":"n","e":"prompt"}\n' 1700000000 1700001000 > "$TMP/log"
+for v in '"1200 "' '" 1200"' 1200.0 01200 '"1200"   # why'; do
+  { cat "$TMP/head"; echo "PAUSE_THRESHOLD=$v"; } > "$C"
+  mkdir -p "$TMP/data"; cp "$TMP/log" "$TMP/data/activity.jsonl"
+  ok "PAUSE_THRESHOLD=$v is 1200" "$(bash "$SCRIPT" --today --raw --since 2023-11-01 2>&1 | jq -r .active)" 1000
+done
+{ cat "$TMP/head"; printf '%s\n' 'CLAUDE_CREDIT=-1' 'AUTO_ROTATE="false "' 'RATE_7D_PROJ_MIN_DAYS=.5' 'TIMELINE_SLOT=""'; } > "$C"
+ok "a credit below 0, a space, half a day, an empty value: no fault" "$(check)" '*settings  ✓*'
 
 # other files that stopped the recording
 cp "$TMP/head" "$C"; hooks >/dev/null

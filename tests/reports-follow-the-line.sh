@@ -42,6 +42,14 @@ case_is "a window closed while Claude worked, a new one the next day" 20 20m
 ev 0 08:00 a s prompt; ev 0 08:10 a s tool_start; ev 0 13:00 a s start; ev 0 13:01 a s prompt; ev 0 13:10 a s response
 case_is "a window closed while Claude worked, resumed the same day" 20 20m
 
+ev 0 23:50 a s prompt; ev 0 23:56 a s tool_start; ev 1 00:04 a s tool_end; ev 1 00:10 a s response
+printf '{"type":"summary","p":"/w/a","active":360,"claude":360,"user":0,"period":"x","v":2}\n' > "$TMP/stored"
+# as after a daily rotation: the first day stored, the second still in the log
+{ cat "$TMP/stored"; tail -n 2 "$L"; } > "$TMP/rotated"
+ok "a turn over midnight: the stretch across it is left out in the reports" "$(cw --raw --filter /a | jq '.active / 60')" 12
+cp "$TMP/rotated" "$L"
+ok "and on the line, once the day is stored" "$(line a)" 'total 12m'; : > "$L"
+
 # the filter picked events, so the hours in b were counted for a
 ev 0 10:00 a s prompt; ev 0 10:05 a s tool_start; ev 0 10:06 b s tool_end
 for h in 10 11 12; do for m in 10 20 30 40 50; do ev 0 $h:$m b s tool_start; ev 0 $h:$(( m + 5 )) b s tool_end; done; done

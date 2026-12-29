@@ -86,7 +86,7 @@ For the current project, `today`, `total`, week and month are the time in which 
 
 **Waiting is not work.** When Claude Code asks you for a permission, puts a question to you or shows a plan, the log notes it (hook `PermissionRequest`), and nothing counts for `🤖` until the session logs again. That includes the run of a tool you had to allow by hand: nothing tells when you said yes. For what the log cannot tell (days logged before this hook, a laptop asleep during a tool), a silent stretch longer than `PAUSE_THRESHOLD` (15 minutes) counts where it ends with a finished tool or an answer and is at most `SILENT_WORK_MAX` (2 hours); longer ones count nothing. A turn you interrupted counts if the next thing you type comes within 15 minutes, and not at all after that.
 
-**The reports count the same way**, day by day from the logged events, also for days logged long ago: `--week --filter my-api` is the week of that project on the line. Projects that ran side by side each count in full in `--summary`, sessions in `--csv`; where their rows add up to more than the clock, the report says so. `--session` looks at one session by itself. Three figures on the line still use the old shared clock, on which a wait inside a Claude turn counts as work: `{today}` (all projects), `{session}` and the streak `▶`. The day bar shows when you were there, not what counted.
+**The reports count the same way**, day by day from the logged events, also for days logged long ago (so a report over several days, too, loses the one stretch of a turn that runs over midnight): `--week --filter my-api` is the week of that project on the line. Projects that ran side by side each count in full in `--summary`, sessions in `--csv`; where their rows add up to more than the clock, the report says so. `--session` looks at one session by itself. Three figures on the line still use the old shared clock, on which a wait inside a Claude turn counts as work: `{today}` (all projects), `{session}` and the streak `▶`. The day bar shows when you were there, not what counted.
 
 **Line 2 — Your day** (cross-session):
 ```
@@ -231,7 +231,7 @@ cause strings come from — and
 
 Config file: `~/.config/claude-worktime/config.sh` — plain bash, sourced at startup. All defaults are built into the script; the config only needs settings you want to override.
 
-A slip in it (`PAUSE_THRESHOLD = 1200` with spaces, a missing quote) costs only that setting: the default is used, the recording goes on, and the status line and `--check` name the line, e.g. `⚠ fault in config.sh: line 12 (PAUSE_THRESHOLD)`. While there is a fault, the file is read line by line, so only settings that stand on one line, at its start, count.
+A slip in it (`PAUSE_THRESHOLD = 1200` with spaces, a missing quote) costs only that setting: the default is used, the recording goes on, and the status line and `--check` name the line, e.g. `⚠ fault in config.sh: line 12 (PAUSE_THRESHOLD)`. The rest of the file still holds, an `if` or a value over several lines too. Where it is not certain what to leave out (an open quote beside a value over several lines, an unfinished `if`, an `exit`), only settings that stand whole at the start of a line count, and the warning also names what was not used: the settings by line, other lines by their number. If `DATADIR` is among them, the warning says in capitals that the records may be going to the wrong folder; repair that first, or the time is split between two.
 
 A commented-out template with all options is created on install.
 
