@@ -11,7 +11,8 @@
 #   {today}          — today's total active time (all sessions, all projects)
 #   {today_wall}     — wall clock span of today (first event to now)
 #   {today_project}  — today's total for current project (Claude + You)
-#   {today_claude}   — today's Claude work time for current project
+#   {today_claude}   — today's time with at least one session of this project at
+#                      work (side by side counted once; can exceed {today_project})
 #   {today_you}      — today's your active time for current project
 #   {project_total}  — all-time total for current project (across all days)
 #   {total_claude}   — all-time Claude work time for current project

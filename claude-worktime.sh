@@ -517,6 +517,25 @@ def split_by_project($pause):
       end)
   | map_values(. + {active: (.claude + .user)});
 
+# Seconds in which AT LEAST ONE session was at work for $root, sessions running
+# side by side counted once ({today_claude}). Each session is read by itself:
+# from an event of a Claude turn to the next event of the SAME session. Unlike
+# active_in, what other sessions or other projects log meanwhile takes nothing
+# away, so the figures of several projects can add up to more than the clock.
+# Input: events sorted by time.
+def claude_at_work($root; $fold):
+  [ group_by(.s)[] | . as $a | range(1; length) as $i
+    | $a[$i-1] as $p | $a[$i] as $q
+    | select($p.e != "response" and $p.e != "start" and $q.e != "start"
+             and $q.t > $p.t and ($p | in_project($root; $fold)))
+    | [$p.t, $q.t] ]
+  | sort
+  | reduce .[] as $iv ({sum: 0, end: 0};
+      if $iv[1] > .end
+      then .sum += $iv[1] - ([$iv[0], .end] | max) | .end = $iv[1]
+      else . end)
+  | .sum;
+
 # Totals only: {path: seconds}. Shape kept for its existing callers.
 def active_by_project($pause):
   split_by_project($pause) | map_values(.active);'
@@ -1533,7 +1552,7 @@ mode_statusline() {
             today_first_t: (\$today | if length > 0 then .[0].t else 0 end),
             today_active: (\$today | calc_active(\$pause)),
             today_project_active: \$tp.active,
-            today_project_split: {claude: \$tp.claude, user: \$tp.user},
+            today_project_split: {claude: (\$today | claude_at_work(\$proot; \$pfold)), user: \$tp.user},
             project_total_active: (\$tot.active + ([\$sums[] | .active] | add // 0)),
             project_total_split: {
                 claude: (\$tot.claude + ([\$sums[] | .claude // 0] | add // 0)),
@@ -4160,7 +4179,9 @@ Statusline token reference:
   Time (from activity log)
     ⏱              status icon
     today 2h32m    today's active time for this project (Claude + You)
-    🤖55m           today's Claude work time for this project
+    🤖55m           today's time in which at least one session of this project
+                   was at work (side by side counted once; can exceed
+                   "today", see the README)
     👤1h37m         today's your active time for this project
     total 8h30m    all-time total for this project
     🤖 total       all-time Claude work for this project

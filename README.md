@@ -72,6 +72,12 @@ my-org/my-project (main ✓) · ⏱  today 2h32m 🤖55m 👤1h37m · total 12h3
 ```
 Total productive time, split into Claude's work and yours. Scoped to the current project.
 
+#### The two clocks
+
+`🤖` behind **today** answers "how long was Claude at work on this project": the time in which at least one of its sessions was in a turn, sessions running side by side counted once, whatever sessions of other projects did meanwhile. Waiting for a permission inside a turn counts as work.
+
+Everything else (`today` itself, `👤`, `total` and its parts, `--summary`, `--breakdown` and the other reports) runs on **one shared clock**: each stretch of time goes to the project of the last event, whoever caused it, so all projects together never exceed the time that passed. So `today` is **not** `🤖` + `👤` as soon as sessions run side by side: `🤖` can be larger than `today`, a part of `👤` can fall into time in which a session was still working, and today's `🤖` can exceed `{total_claude}`. With one session at a time the figures agree.
+
 **Line 2 — Your day** (cross-session):
 ```
 08:22 ▂▃▄   ▁▃▅▂  ▄▆▃ 17:30 · ▶ 1h12m ⏸ 20m
@@ -229,7 +235,7 @@ A commented-out template with all options is created on install.
 | `{today_start}` | Start time today (e.g. `08:22`) |
 | `{today_now}` | Clock time at the last render (e.g. `19:25`) — the staleness anchor, see below |
 | `{today_project}` | Today's total for current project (Claude + You) |
-| `{today_claude}` | Today's Claude work time for current project |
+| `{today_claude}` | Time today in which at least one session of the current project was at work; sessions side by side count once. See [the two clocks](#the-two-clocks) |
 | `{today_you}` | Today's your active time for current project |
 | `{project_total}` | All-time total for current project |
 | `{total_claude}` | All-time Claude work time for current project |
