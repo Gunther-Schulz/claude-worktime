@@ -1023,20 +1023,23 @@ _read_hook_stdin() {
     if read -t 1 -r _STDIN_JSON 2>/dev/null && [ -n "$_STDIN_JSON" ]; then
         # Fast bash parsing — avoid jq on the hot path
         # Extract "session_id":"VALUE" and "cwd":"VALUE" with parameter expansion
-        local tmp="${_STDIN_JSON#*\"session_id\":\"}"
-        HOOK_SESSION_ID="${tmp%%\"*}"
-        [ "$HOOK_SESSION_ID" = "$_STDIN_JSON" ] && HOOK_SESSION_ID=""
-        tmp="${_STDIN_JSON#*\"cwd\":\"}"
-        HOOK_CWD="${tmp%%\"*}"
-        [ "$HOOK_CWD" = "$_STDIN_JSON" ] && HOOK_CWD=""
+        _hook_field_v session_id; HOOK_SESSION_ID="$_V"
+        _hook_field_v cwd; HOOK_CWD="$_V"
         # Statusline input only: the folder the session was STARTED in.
-        tmp="${_STDIN_JSON#*\"project_dir\":\"}"
-        HOOK_PROJECT_DIR="${tmp%%\"*}"
-        [ "$HOOK_PROJECT_DIR" = "$_STDIN_JSON" ] && HOOK_PROJECT_DIR=""
-        tmp="${_STDIN_JSON#*\"transcript_path\":\"}"
-        HOOK_TRANSCRIPT="${tmp%%\"*}"
-        [ "$HOOK_TRANSCRIPT" = "$_STDIN_JSON" ] && HOOK_TRANSCRIPT=""
+        _hook_field_v project_dir; HOOK_PROJECT_DIR="$_V"
+        _hook_field_v transcript_path; HOOK_TRANSCRIPT="$_V"
     fi
+}
+# _hook_field_v key -> _V: the string value of "key" in the hook input, with or
+# without a space after the colon; "" when there is none.
+_hook_field_v() {
+    _V="${_STDIN_JSON#*\"$1\":}"
+    if [ "$_V" = "$_STDIN_JSON" ]; then _V=""; return; fi
+    _V="${_V# }"
+    case "$_V" in
+        \"*) _V="${_V#\"}"; _V="${_V%%\"*}" ;;
+        *) _V="" ;;
+    esac
 }
 
 # --- Format helpers ---
@@ -1496,7 +1499,7 @@ _session_entries() {
     local sid=$1
     local files
     mapfile -t files < <(_log_files 1)
-    cat "${files[@]}" 2>/dev/null | jq -Rc 'fromjson? // empty' 2>/dev/null | jq -c --arg s "$sid" 'select(.s == $s)' 2>/dev/null || true
+    cat "${files[@]}" 2>/dev/null | jq -Rc 'fromjson? // empty' 2>/dev/null | jq -c --arg s "$sid" 'select((.type // null) == null and .s == $s)' 2>/dev/null || true
 }
 
 _current_session_id() {
@@ -3525,6 +3528,14 @@ mode_breakdown() {
 mode_summary() {
     local raw=$1 since=$2 filter=$3 branch_filter=$4 session_filter=${5:-}
     local entries; entries=$(_entries "$since" "$filter" "$branch_filter" "$session_filter")
+    # Without a date or a branch or session, the days already rotated count too:
+    # their totals stand in the log (they carry no branch and no session).
+    if [ "$since" -le 0 ] && [ -z "$branch_filter$session_filter" ]; then
+        local _sum_filter='select(.type == "summary")'
+        [ -n "$filter" ] && _sum_filter="$_sum_filter | select(.p | test(\"$filter\"))"
+        local _sums; _sums=$(_safe_log "$LOGFILE" | jq -c "$_sum_filter" 2>/dev/null || true)
+        [ -n "$_sums" ] && entries="${entries:+$entries$'\n'}$_sums"
+    fi
 
     if [ -z "$entries" ]; then
         if $raw; then echo '{}'; else echo "No activity recorded"; fi; return; fi
@@ -3532,7 +3543,10 @@ mode_summary() {
     local result
     result=$(echo "$entries" | jq -s --argjson pause "$PAUSE_THRESHOLD" "
         ${JQ_CALC}
-        sort_by(.t) | active_by_project(\$pause) | to_entries | map({
+        [.[] | select(.type == \"summary\")] as \$sums
+        | [.[] | select((.type // null) == null)] | sort_by(.t) | active_by_project(\$pause)
+        | reduce \$sums[] as \$s (.; .[\$s.p] += \$s.active)
+        | to_entries | map({
             project: (.key | split(\"/\") | if length >= 2 then [.[-2], .[-1]] | join(\"/\") else last end),
             active: .value
         }) | sort_by(-.active)
@@ -3918,6 +3932,8 @@ _do_rotate_copy() {
     # Safe to proceed: archive old entries
     local archive="${LOGDIR}/activity-${ROTATE_SUFFIX}.jsonl"
     echo "$old_entries" >> "$archive"
+    # cost records go with their day, so --cost can look further back than today
+    _safe_log "$snap" | jq -c --argjson since "$ROTATE_CUTOFF" 'select(.type == "cost" and .t < $since)' >> "$archive" 2>/dev/null || true
 
     # Token entry cutoff: normally ROTATE_CUTOFF (midnight), but if the current 5h
     # window started before midnight we must keep those earlier entries too.
@@ -3962,7 +3978,7 @@ _do_rotate_copy() {
 
     # Prune per-session state files (cold counters, cost markers) of sessions
     # idle for over a week
-    find "$LOGDIR" -maxdepth 1 \( -name '.cold_*' -o -name '.last_cost_*' \) -mtime +7 -delete 2>/dev/null
+    find "$LOGDIR" -maxdepth 1 \( -name '.cold_*' -o -name '.last_cost_*' -o -name '.token_prev_*' \) -mtime +7 -delete 2>/dev/null
 
     # Prune archives past the retention horizon. The active log is bounded by
     # the rewrite above, but archives were appended and never removed — growth
@@ -4405,7 +4421,9 @@ while [ $# -gt 0 ]; do
         --session) shift; FILTER_SESSION="${1:-}"; [ "$MODE" = "session" ] && MODE="range" ;;
         --today) SINCE_TS=$(_today_start); [ "$MODE" = "session" ] && MODE="range" ;;
         --week) SINCE_TS=$(_week_start); [ "$MODE" = "session" ] && MODE="range" ;;
-        --since) shift; SINCE_TS=$(_date_parse "$1"); [ "$MODE" = "session" ] && MODE="range" ;;
+        --since) shift; SINCE_TS=$(_date_parse "${1:-}")
+                 if [ "$SINCE_TS" = 0 ]; then printf 'claude-worktime: not a date: %s\n' "${1:-}" >&2; exit 2; fi
+                 [ "$MODE" = "session" ] && MODE="range" ;;
         *)
             # A typo used to answer a DIFFERENT question in silence: `*) ;;`
             # discarded anything unrecognised and the tool fell through to the

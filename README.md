@@ -298,7 +298,7 @@ Empty tokens are automatically removed along with their surrounding separators.
 
 Where `--git-common-dir` is unavailable (git < 2.31) or the repo has a non-standard layout, it falls back to `--show-toplevel` — still correct for subdirectories, wrong only where it was always wrong.
 
-One scope limit worth knowing: the anchor rewrites the **label** only. Totals are still aggregated on the raw logged path, so `{today_project}` and `{project_total}` count a worktree separately from its parent repo even while both display the same name.
+The statusline's per-project figures follow the label: they count every folder below the repo root into the repo, worktrees under it included. One scope limit: what was logged in a worktree that lies *outside* the repo's folder is not counted into it. The reports (`--summary`, `--filter`) go by the logged path.
 
 **Model source detection:** The `{model}` token shows where the active model setting comes from. The source label is only shown when the model is overridden: `local` (`.claude/settings.local.json`), `project` (`.claude/settings.json`), or `session` (`/model` or `--model` override). When the model comes from the global default (`~/.claude/settings.json`) or no setting is found, just the model name is shown without a label. The source is inferred by comparing the running model against settings files — it may be inaccurate if settings files are changed mid-session without restarting Claude Code. Context-window suffixes are stripped on both sides: `Opus 4.7 (1M context)` displays as `Opus 4.7`, and a settings value like `claude-fable-5[1m]` still matches the running `claude-fable-5`.
 
