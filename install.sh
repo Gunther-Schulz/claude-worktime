@@ -139,12 +139,20 @@ if $FORCE || ! jq -e '.hooks.SessionStart[]? | select(.hooks[0].command | contai
       .hooks.UserPromptSubmit += [{"hooks": [{"type": "command", "command": ($cw + " log --prompt || true"), "timeout": 2}]}] |
       .hooks.PreToolUse += [{"hooks": [{"type": "command", "command": ($cw + " log --tool-start || true"), "timeout": 2}]}] |
       .hooks.PostToolUse += [{"hooks": [{"type": "command", "command": ($cw + " log --tool-end || true"), "timeout": 2}]}] |
+      .hooks.PermissionRequest += [{"hooks": [{"type": "command", "command": ($cw + " log --permission || true"), "timeout": 2}]}] |
       .hooks.Stop += [{"hooks": [{"type": "command", "command": ($cw + " log --response || true"), "timeout": 2}]}] |
       .hooks.StopFailure += [{"hooks": [{"type": "command", "command": ($cw + " log --response || true"), "timeout": 2}]}]
     ' "$SETTINGS" > "${SETTINGS}.tmp" && cp "${SETTINGS}.tmp" "$SETTINGS" && rm -f "${SETTINGS}.tmp"
-    echo "  Added hooks (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop, StopFailure)"
+    echo "  Added hooks (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Stop, StopFailure)"
 else
     echo "  Hooks already exist (use --force to overwrite)"
+fi
+
+# An earlier installation has no hook for the permission dialog
+if ! jq -e '[.hooks.PermissionRequest[]?.hooks[]?.command // ""] | any(contains("claude-worktime"))' "$SETTINGS" &>/dev/null; then
+    jq --arg cw "$CW" '.hooks.PermissionRequest += [{"hooks": [{"type": "command", "command": ($cw + " log --permission || true"), "timeout": 2}]}]' \
+        "$SETTINGS" > "${SETTINGS}.tmp" && cp "${SETTINGS}.tmp" "$SETTINGS" && rm -f "${SETTINGS}.tmp"
+    echo "  Added the PermissionRequest hook"
 fi
 
 # Hooks of an earlier installation lack "|| true": a script that fails to start

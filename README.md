@@ -47,7 +47,7 @@ Recommended next step: enable the **cold guard** — set `CACHE_GUARD_TTL=3600` 
 - Copies the script to `~/.local/bin/claude-worktime`
 - Creates default config at `~/.config/claude-worktime/config.sh` (preserved on reinstall)
 - Copies the cache-bust runbook to `~/.claude/cachebust-runbook.md` (refreshed every install — it is documentation, not your state)
-- Appends event hooks to `~/.claude/settings.json` (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop, StopFailure) — preserves hooks from other tools. Each ends in `|| true`, so a fault in the script can never block a prompt or a tool call; running the installer again adds that to the hooks of an earlier installation
+- Appends event hooks to `~/.claude/settings.json` (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Stop, StopFailure) — preserves hooks from other tools. Each ends in `|| true`, so a fault in the script can never block a prompt or a tool call; running the installer again adds that, and the `PermissionRequest` hook, to an earlier installation
 - Verifies dependencies
 
 </details>
@@ -82,9 +82,9 @@ A day is summed from its stored events, so the figures reach back as far as the 
 
 #### What the project figures mean
 
-For the current project, `today`, `total`, week and month are the time in which a session of the project **or you in it** were at work, overlapping time counted once; `🤖` (at least one session at work) and `👤` (your turns) are each at most that, and their sum may be more. `👤` is still cut on the clock shared by all sessions: your turn in one session ends at the next event of any other, so while others keep working, the time you take to read and write shows short or not at all. **The way of counting changed with this version** (before, all sessions shared one clock): after the update the stored totals are summed anew, once and in the background, wherever the daily archive they were made of is still there and gives the same figure by the old rule; other days stay as they were counted (a project that ran beside others usually gets larger, and the sum over all projects can exceed the hours of the clock), and the replaced records are kept in `summaries-before-v2.jsonl`.
+For the current project, `today`, `total`, week and month are the time in which a session of the project **or you in it** were at work, overlapping time counted once; `🤖` (at least one session at work) and `👤` (your turns) are each at most that, and their sum may be more. `👤` is still cut on the clock shared by all sessions: your turn in one session ends at the next event of any other, so while others keep working, the time you take to read and write shows short or not at all. **The way of counting changed with this version** (before, all sessions shared one clock): after the update the stored totals are summed anew, once and in the background, wherever the daily archive they were made of is still there and gives the same figure by the old rule; other days stay as they were counted (a project that ran beside others usually gets larger, and the sum over all projects can exceed the hours of the clock; a total can also fall, where the shared clock had counted a turn left standing for hours), and the replaced records are kept in `summaries-before-v2.jsonl`. `claude-worktime --restore-sums` puts them back (week, month and today keep the new way of counting).
 
-A silent stretch longer than `PAUSE_THRESHOLD` (15 minutes) counts for `🤖` where it ends with a finished tool or an answer: a long build counts in full, a turn that was interrupted or left standing does not. A long wait for a permission looks exactly like a long tool and **counts**, and so does the time a laptop sleeps while a tool is running: the log holds no difference. `{today}` over all projects, the day bar and the reports (`--summary`, `--breakdown`, …) stay on the one shared clock, where each stretch of time goes to one project only; so a project's figure on the line can be larger than in a report, or than `{today}`.
+**Waiting is not work.** When Claude Code asks you for a permission, puts a question to you or shows a plan, the log notes it (hook `PermissionRequest`), and nothing counts for `🤖` until the session logs again. That includes the run of a tool you had to allow by hand: nothing tells when you said yes. For what the log cannot tell (days logged before this hook, a laptop asleep during a tool), a silent stretch longer than `PAUSE_THRESHOLD` (15 minutes) counts where it ends with a finished tool or an answer and is at most `SILENT_WORK_MAX` (2 hours); longer ones count nothing. A turn you interrupted counts if the next thing you type comes within 15 minutes, and not at all after that. `{today}` over all projects, the day bar and the reports (`--summary`, `--breakdown`, …) stay on the one shared clock, where each stretch of time goes to one project only; so a project's figure on the line can be larger than in a report, or than `{today}`.
 
 **Line 2 — Your day** (cross-session):
 ```
@@ -500,7 +500,7 @@ Everything else — including the idle threshold, `PAUSE_THRESHOLD` — is set i
 
 ### Events
 
-Six hooks log events to a JSONL file:
+Seven hooks log events to a JSONL file:
 
 | Hook | Event | Meaning |
 |------|-------|---------|
@@ -508,6 +508,7 @@ Six hooks log events to a JSONL file:
 | UserPromptSubmit | `prompt` | User sends a message |
 | PreToolUse | `tool_start` | Tool about to execute |
 | PostToolUse | `tool_end` | Tool finished |
+| PermissionRequest | `wait` | Claude Code asks for a permission (also logged at PreToolUse for a question to you or a plan to approve) |
 | Stop | `response` | Claude finished responding |
 | StopFailure | `response` | API error (still counts as work) |
 

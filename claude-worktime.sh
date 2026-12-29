@@ -44,6 +44,7 @@
 #   claude-worktime --debug                 # full diagnostic info
 #   claude-worktime --doctor                # verdicts over the ledger's own health
 #   claude-worktime --repair                # remove corrupt log lines
+#   claude-worktime --restore-sums          # undo the one-time summing anew
 #   claude-worktime --sound [on|off|test]   # sound when another session waits for you
 #   claude-worktime --raw                   # JSON output (any mode)
 
@@ -169,6 +170,10 @@ CLAUDE_SESSIONS_DIR="${CLAUDE_SESSIONS_DIR:-$HOME/.claude/sessions}"
 
 # --- Defaults (overridden by config.sh) ---
 PAUSE_THRESHOLD=900
+# The longest silence a finished tool or answer still counts as work. Longer ones
+# are mostly a machine asleep or a question left open over night, which the log
+# cannot tell from work.
+SILENT_WORK_MAX=7200
 CLAUDE_CREDIT=0          # seconds of Claude response time credited as "user watching"
                          # 0 = auto (PAUSE_THRESHOLD / 3, ~5min at default 15min threshold)
 HOME_ORG=""              # drop this leading "org/" from {project} (e.g. your code-host user dir); empty = keep full label
@@ -512,11 +517,11 @@ def active_by_project($pause):
 # claude: the time in which at least one session of the project was at work.
 #   Each session is read by itself, from an event of a Claude turn to the next
 #   event of the SAME session, whatever other sessions log meanwhile. A stretch
-#   longer than $pause counts only where it ends in tool_end or response: a long
-#   tool or answer that did finish. After an interruption the next event is a
-#   prompt, and a session left alone says nothing more: neither counts. A wait
-#   for a permission, or a machine asleep while a tool runs, ends in tool_end
-#   too and counts; the log cannot tell them from a long tool.
+#   longer than $pause counts only where it ends in tool_end or response (a long
+#   tool or answer that did finish) and is no longer than $silent. A wait event
+#   says Claude Code is asking you something: from it to the next event of the
+#   session nothing counts. An interruption ends in a prompt; up to $pause it
+#   counts like any stretch, beyond it not.
 # user: your turns on the one shared clock, in the project of the earlier event.
 # active: the time in which either was there, overlapping time once. So claude
 #   and user are each at most active, and their sum may be more.
@@ -526,7 +531,7 @@ def active_by_project($pause):
 
 # input: events sorted by time -> [[from, to, "c" or "u", path]]. keep picks the
 # paths wanted; it is applied here, so that nothing is built for the others.
-def stretches($pause; keep):
+def stretches($pause; $silent; keep):
   (mark_alone($pause) as $a
    | [ range(1; $a|length) as $i | $a[$i-1] as $p
        | select(($p.e == "response" or $p.e == "start") and ($p | keep)
@@ -535,9 +540,10 @@ def stretches($pause; keep):
   # each event with the one before it of its session, in one pass
   + [ foreach .[] as $q ({last: {}};
         .p = .last[$q.s // ""] | .last[$q.s // ""] = $q; .p as $p
-      | select($p != null and $p.e != "response" and $p.e != "start" and $q.e != "start" and ($p | keep)
-               and $q.t > $p.t
-               and ($q.t - $p.t <= $pause or $q.e == "tool_end" or $q.e == "response"))
+      | select($p != null and $p.e != "response" and $p.e != "start" and $p.e != "wait"
+               and $q.e != "start" and ($p | keep) and $q.t > $p.t
+               and ($q.t - $p.t <= $pause
+                    or (($q.e == "tool_end" or $q.e == "response") and $q.t - $p.t <= $silent)))
       | [$p.t, $q.t, "c", $p.p]) ];
 # seconds covered by stretches sorted by their start
 def union:
@@ -551,15 +557,15 @@ def figures:
   | {claude: (map(select(.[2] == "c")) | union),
      user: (map(select(.[2] == "u")) | union),
      active: union};
-def project_figures($pause; $root; $fold):
-  stretches($pause; in_project($root; $fold)) | figures;
+def project_figures($pause; $silent; $root; $fold):
+  stretches($pause; $silent; in_project($root; $fold)) | figures;
 # What rotation and the week keep, one {p, claude, user, active} per path. The
 # paths of one repository ($groups: path -> root) are counted one after the
 # other, the root first, each with what it ADDS to those before: their sum is
 # the time of the repository, overlapping time once.
-def split_rule($pause; $groups):
+def split_rule($pause; $silent; $groups):
   . as $a
-  | (stretches($pause; true) | group_by(.[3] // "") | map({key: (.[0][3] // ""), value: .}) | from_entries) as $by
+  | (stretches($pause; $silent; true) | group_by(.[3] // "") | map({key: (.[0][3] // ""), value: .}) | from_entries) as $by
   | [ $a[] | .p // "" ] | unique | group_by($groups[.] // .)[]
   | ($groups[.[0]] // .[0]) as $root
   | foreach sort_by(. != $root, .)[] as $p
@@ -1061,9 +1067,13 @@ _read_hook_stdin() {
 }
 # _hook_field_v key -> _V: the string value of "key" in the hook input, with or
 # without a space after the colon; "" when there is none.
+# The fields wanted stand at the front. A tool's input or a prompt can be
+# hundreds of KB, over which bash's pattern removal takes longer than the hook
+# may run: only the first 8 KB are searched.
 _hook_field_v() {
-    _V="${_STDIN_JSON#*\"$1\":}"
-    if [ "$_V" = "$_STDIN_JSON" ]; then _V=""; return; fi
+    local head="${_STDIN_JSON:0:8192}"
+    _V="${head#*\"$1\":}"
+    if [ "$_V" = "$head" ]; then _V=""; return; fi
     _V="${_V# }"
     case "$_V" in
         \"*) _V="${_V#\"}"; _V="${_V%%\"*}" ;;
@@ -1445,7 +1455,14 @@ cmd_log() {
     case "${1:-}" in
         --start)      event="start" ;;
         --prompt)     event="prompt" ;;
-        --tool-start) event="tool_start" ;;
+        --tool-start)
+            event="tool_start"
+            # these two ask you something: from here on it is a wait
+            case "${_STDIN_JSON:0:8192}" in
+                *'"tool_name":"AskUserQuestion"'*|*'"tool_name": "AskUserQuestion"'*) event="wait" ;;
+                *'"tool_name":"ExitPlanMode"'*|*'"tool_name": "ExitPlanMode"'*) event="wait" ;;
+            esac ;;
+        --permission) event="wait" ;;
         --tool-end)   event="tool_end" ;;
         --response)   event="response" ;;
     esac
@@ -1569,6 +1586,12 @@ _path_groups() {
     done | jq -Rn '[inputs | split("\t") | {key: .[0], value: .[1]}] | from_entries'
 }
 
+# Run "$@" in the background in a process group of its own: Claude Code ends a
+# status line it cancels, and what was started with it, group and all.
+_detached() {
+    ( set -m; "$@" >/dev/null 2>&1 </dev/null & )
+}
+
 # ============================================================
 # Totals stored by an earlier version, summed anew once
 # ============================================================
@@ -1585,6 +1608,8 @@ _resum_stored() {
     local done_file="${LOGDIR}/.resummed"
     _rotate_lock || return 0
     local snap="${LOGFILE}.snap.$$" work="${LOGDIR}/.resum.$$" ok=true
+    # under the lock nobody else has work files: these are left by a dead one
+    rm -f "${LOGFILE}".snap.* "${LOGFILE}".tmp.* "${LOGDIR}"/.resum.[0-9]* 2>/dev/null
     if [ ! -f "$done_file" ] && _log_open_copy "$snap"; then
         _resum_copy "$snap" "$work" || ok=false
         $ok && printf '%s\n' "${_RESUM_RESULT}" > "$done_file"
@@ -1607,17 +1632,17 @@ _resum_copy() { # copy of the log, prefix for work files
         # the period's stored records; one written by this version keeps it as it is
         _safe_log "$snap" | jq -c --arg p "$period" 'select(.type == "summary" and .period == $p)' > "$work.have" || return 1
         grep -q '"v":2' "$work.have" && continue
-        { grep -a '^{"t":' "$archive" || true; } | sort -u > "$work.events" || return 1
+        { grep -a '^{"t":' "$archive" || true; } | awk '!seen[$0]++' > "$work.events" || return 1
         groups=$(jq -nRr 'inputs | fromjson? | .p // empty' "$work.events" | sort -u | _path_groups)
-        if jq -nRc --slurpfile have "$work.have" --arg period "$period" --argjson pause "$PAUSE_THRESHOLD" --argjson groups "${groups:-null}" "
+        if jq -nRc --slurpfile have "$work.have" --arg period "$period" --argjson pause "$PAUSE_THRESHOLD" --argjson silent "$SILENT_WORK_MAX" --argjson groups "${groups:-null}" "
                 ${JQ_CALC}
                 [inputs | fromjson?] | sort_by(.t)
                 | ([\$have[] | .active] | add // 0) as \$stored
                 | ([split_by_project(\$pause)[] | .active] | add // 0) as \$again
                 | if (\$again - \$stored | fabs) > ([120, \$stored / 50] | max)
                     or (([\$have[] | .p] - [.[] | .p]) | length) > 0 then error(\"differs\") else . end
-                | split_rule(\$pause; \$groups // {})
-                | {type: \"summary\", p: .p, active: .active, claude: .claude, user: .user, period: \$period, v: 2}
+                | split_rule(\$pause; \$silent; \$groups // {})
+                | {type: \"summary\", p: .p, active: .active, claude: .claude, user: .user, period: \$period, v: 2, resum: true}
             " "$work.events" > "$work.one" 2>/dev/null && [ -s "$work.one" ]; then
             cat "$work.one" >> "$work.new"
             # the lines as they stand in the log, to take them out
@@ -1634,6 +1659,33 @@ _resum_copy() { # copy of the log, prefix for work files
     _log_swap "${LOGFILE}.tmp.$$"
 }
 
+# --restore-sums: the stored totals as they were before they were summed anew.
+# Only the records that summing wrote are taken out; .resummed stays, so it does
+# not happen again.
+_restore_sums() {
+    local backup="${LOGDIR}/summaries-before-v2.jsonl" _try=0
+    [ -s "$backup" ] && [ -f "$LOGFILE" ] || { echo "Nothing to restore: no stored totals were summed anew"; return 0; }
+    until _rotate_lock; do
+        _try=$(( _try + 1 ))
+        [ "$_try" -lt 50 ] || { echo "A rotation is running, try again"; return 1; }
+        sleep 0.2
+    done
+    local snap="${LOGFILE}.snap.$$" rc=1
+    if _log_open_copy "$snap"; then
+        if ! grep -a -q '"resum":true}' "$snap"; then
+            echo "Nothing to restore: no stored totals were summed anew"; rc=0
+        elif { awk '!seen[$0]++' "$backup"; grep -a -v '"resum":true}' "$snap" || true; } > "${LOGFILE}.tmp.$$" \
+             && _log_swap "${LOGFILE}.tmp.$$"; then
+            : > "${LOGDIR}/.resummed"
+            echo "Restored the stored totals of before"; rc=0
+        fi
+    fi
+    rm -f "$snap" "${LOGFILE}.tmp.$$" 2>/dev/null
+    exec 8<&-
+    _rotate_unlock
+    return $rc
+}
+
 # ============================================================
 # Week and month of a project ({week_project}, {month_project})
 # ============================================================
@@ -1642,23 +1694,24 @@ _resum_copy() { # copy of the log, prefix for work files
 # rule of the total (split_rule), each day by itself as daily rotation
 # does it. Built in the background, never during a draw.
 #
-# .days_cache: "v3 <built on> <days from> <pause> <oldest event on file>", then
+# .days_cache: "v4 <built on> <days from> <pause> <oldest event on file>", then
 # one "day TAB seconds TAB path" per line.
 _days_build() { # today (date), its midnight, first day needed (date), cache
     local today="$1" today_ts="$2" need="$3" cache="$4" start="$3" keep="" first
     local v built from pause rest
     if [ -f "$cache" ] && read -r v built from pause rest < "$cache" \
-       && [ "$v" = v3 ] && [ "$pause" = "$PAUSE_THRESHOLD" ] && ! [[ "$from" > "$need" ]]; then
+       && [ "$v" = v4 ] && [ "$pause" = "$PAUSE_THRESHOLD/$SILENT_WORK_MAX" ] && ! [[ "$from" > "$need" ]]; then
         start="$built"
         keep=$(awk -F '\t' -v a="$need" -v b="$built" 'NR > 1 && $1 >= a && $1 < b' "$cache")
     fi
     local start_ts f; start_ts=$(_date_parse "$start")
     [ "$start_ts" -gt 0 ] || return 1
-    # The log first, then the archives: rotation appends to an archive before it
-    # takes the events out of the log, so none is missed; sort -u drops the
-    # ones seen twice.
+    # The log is copied first and read last: rotation appends to an archive before
+    # it takes the events out of the log, so none is missed. Events seen twice are
+    # dropped without sorting: those of one second keep the order they were
+    # written in.
     local -a files
-    files=("$LOGFILE")
+    files=()
     for f in "$LOGDIR"/activity-*.jsonl; do
         [ -f "$f" ] || continue
         _mtime_v "$f"; [ "$_V" -ge "$start_ts" ] && files[${#files[@]}]="$f"
@@ -1667,19 +1720,22 @@ _days_build() { # today (date), its midnight, first day needed (date), cache
                  [ -f "$f" ] && grep -a -m 1 '^{"t":' "$f"
              done | cut -c 6-15 | sort | head -n 1 )
     local rows events="${cache}.events.$$" groups
-    cat "${files[@]}" | { grep -a '^{"t":' || true; } | sort -u > "$events" || return 1
+    cat "$LOGFILE" > "${events}.log" 2>/dev/null
+    files[${#files[@]}]="${events}.log"
+    cat "${files[@]}" | { grep -a '^{"t":' || true; } | awk '!seen[$0]++' > "$events" || return 1
+    rm -f "${events}.log"
     groups=$(jq -nRr 'inputs | fromjson? | .p // empty' "$events" | sort -u | _path_groups)
-    rows=$(jq -nRr --argjson from "$start_ts" --argjson to "$today_ts" --argjson pause "$PAUSE_THRESHOLD" --argjson groups "${groups:-null}" "
+    rows=$(jq -nRr --argjson from "$start_ts" --argjson to "$today_ts" --argjson pause "$PAUSE_THRESHOLD" --argjson silent "$SILENT_WORK_MAX" --argjson groups "${groups:-null}" "
         ${JQ_CALC}
-        [inputs | fromjson? | select(.t >= \$from and .t < \$to)]
+        [inputs | fromjson? | select(.t >= \$from and .t < \$to)] | sort_by(.t)
         | group_by(.t | strflocaltime(\"%Y-%m-%d\"))[]
         | (.[0].t | strflocaltime(\"%Y-%m-%d\")) as \$d
-        | split_rule(\$pause; \$groups // {})
+        | split_rule(\$pause; \$silent; \$groups // {})
         | select(.active > 0)
         | \"\(\$d)\t\(.active)\t\(.p)\"
     " "$events") || { rm -f "$events"; return 1; }
     rm -f "$events"
-    { printf 'v3 %s %s %s %s\n' "$today" "$need" "$PAUSE_THRESHOLD" "${first:-0}"
+    { printf 'v4 %s %s %s %s\n' "$today" "$need" "$PAUSE_THRESHOLD/$SILENT_WORK_MAX" "${first:-0}"
       [ -n "$keep" ] && printf '%s\n' "$keep"
       [ -n "$rows" ] && printf '%s\n' "$rows"
       :
@@ -1700,13 +1756,13 @@ _period_totals_v() { # root, fold, today's seconds, today's midnight, now
     local v built from pause first
     _WEEK="…" _MONTH="…"
     if ! { [ -f "$cache" ] && read -r v built from pause first < "$cache" \
-           && [ "$v" = v3 ] && [ "$built" = "$today" ] && [ "$pause" = "$PAUSE_THRESHOLD" ] \
+           && [ "$v" = v4 ] && [ "$built" = "$today" ] && [ "$pause" = "$PAUSE_THRESHOLD/$SILENT_WORK_MAX" ] \
            && ! [[ "$from" > "$need" ]]; }; then
         # at most one build a minute, so a failing one cannot pile up
         _mtime_v "${cache}.try"
         if [ $(( now - _V )) -ge 60 ]; then
             touch "${cache}.try" 2>/dev/null
-            ( _days_build "$today" "$today_ts" "$need" "$cache" ) >/dev/null 2>&1 </dev/null &
+            _detached _days_build "$today" "$today_ts" "$need" "$cache"
         fi
         return
     fi
@@ -1746,7 +1802,7 @@ mode_statusline() {
         _mtime_v "${LOGDIR}/.resummed.try"
         if [ $(( now - _V )) -ge 60 ]; then
             touch "${LOGDIR}/.resummed.try" 2>/dev/null
-            ( _resum_stored ) >/dev/null 2>&1 </dev/null &
+            _detached _resum_stored
         fi
     fi
 
@@ -1759,10 +1815,10 @@ mode_statusline() {
         | (\$all | sort_by(.t)) as \$stream
         | (\$stream | map(select(.s == \$sid))) as \$session
         | (\$stream | map(select(.t >= \$since))) as \$today
-        | (\$today | project_figures(\$pause; \$proot; \$pfold)) as \$tp
+        | (\$today | project_figures(\$pause; \$silent; \$proot; \$pfold)) as \$tp
         # after a rotation the log holds today only: then the two are the same
         | (if (\$stream | length) == (\$today | length) then \$tp
-           else (\$stream | project_figures(\$pause; \$proot; \$pfold)) end) as \$tot
+           else (\$stream | project_figures(\$pause; \$silent; \$proot; \$pfold)) end) as \$tot
         | [\$raw[] | select(.type == \"summary\") | select(in_project(\$proot; \$pfold))] as \$sums
         | (\$today | away_spans(\$pause; \$credit)) as \$away
         | (\$today | calc_active(\$pause)) as \$tact
@@ -1848,7 +1904,7 @@ mode_statusline() {
     # exact match is the whole rule; an empty root must never fold, since
     # "" + "/" is a prefix of every absolute path.
     [ -n "$_proot" ] || _pfold=false
-    local _jq_args=(--argjson pause "$PAUSE_THRESHOLD" --argjson credit "$_credit" --argjson since "$today_start" --arg sid "$sid" --argjson now "$now" --argjson slot "${TIMELINE_SLOT:-1800}" --arg tlwork "$_tl_work" --arg tlaway "$_tl_away" --arg proot "$_proot" --argjson pfold "$_pfold")
+    local _jq_args=(--argjson pause "$PAUSE_THRESHOLD" --argjson silent "$SILENT_WORK_MAX" --argjson credit "$_credit" --argjson since "$today_start" --arg sid "$sid" --argjson now "$now" --argjson slot "${TIMELINE_SLOT:-1800}" --arg tlwork "$_tl_work" --arg tlaway "$_tl_away" --arg proot "$_proot" --argjson pfold "$_pfold")
 
     # The line is made of events and summaries. The other records (cold, cost,
     # tokens) are left out before jq sees them: they are many, stay for weeks,
@@ -4118,11 +4174,11 @@ _do_rotate_copy() {
     # read path folds keys by path containment at read time (in_project).
     local summaries summary_error="" groups
     groups=$(echo "$old_entries" | jq -r '.p // empty' 2>/dev/null | sort -u | _path_groups)
-    summaries=$(_safe_log "$snap" | jq -sc --argjson since "$ROTATE_CUTOFF" --argjson pause "$PAUSE_THRESHOLD" --argjson groups "${groups:-null}" "
+    summaries=$(_safe_log "$snap" | jq -sc --argjson since "$ROTATE_CUTOFF" --argjson pause "$PAUSE_THRESHOLD" --argjson silent "$SILENT_WORK_MAX" --argjson groups "${groups:-null}" "
         ${JQ_CALC}
         [.[] | select((.type // null) == null) | select(.t < \$since)]
         | sort_by(.t)
-        | split_rule(\$pause; \$groups // {})
+        | split_rule(\$pause; \$silent; \$groups // {})
         | {
             type: \"summary\",
             p: .p,
@@ -4602,6 +4658,8 @@ All tokens auto-hide when data is unavailable.
 TOKENS
         exit 0
         ;;
+    --restore-sums)
+        _restore_sums; exit $? ;;
     --repair)
         [ ! -f "$LOGFILE" ] && { echo "No log file"; exit 0; }
         _try=0

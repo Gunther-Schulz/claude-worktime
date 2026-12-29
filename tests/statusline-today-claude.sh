@@ -41,4 +41,10 @@ ev 50000 a s6 tool_start; ev 52400 a s6 tool_end
 check "a tool of 40 minutes that finished counts in full" 2h30m
 ev 60000 a s7 prompt; ev 61200 a s7 response
 check "so does a long answer without tools" 2h50m
+ev 62000 a s8 tool_start; ev 65000 a s8 wait; ev 65600 a s8 tool_end
+check "the wait for a permission is not work" 2h50m
+ev 70000 a s9 tool_start; ev 80800 a s9 tool_end
+check "a finished step after more than two hours of silence is not work" 2h50m
+echo 'SILENT_WORK_MAX=14400' >> "$TMP/config/claude-worktime/config.sh"
+check "unless the config allows it" 5h50m
 [ "$fails" -eq 0 ] || { echo "$fails failed"; exit 1; }

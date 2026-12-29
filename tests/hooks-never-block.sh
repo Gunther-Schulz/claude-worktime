@@ -22,7 +22,7 @@ run_broken() { # the installed hook commands, over a script that cannot start
   local c worst=0; while IFS= read -r c; do sh -c "$c" </dev/null >/dev/null 2>&1 || worst=$?; done < <(cmds "$1"); echo "$worst"
 }
 mkdir -p "$TMP/new"; inst new
-ok "new installation: six hooks" "$(cmds new | grep -c .)" 6
+ok "new installation: seven hooks" "$(cmds new | grep -c .)" 7
 ok "new installation: none can end with anything but 0" "$(run_broken new)" 0
 
 mkdir -p "$TMP/old/.claude"

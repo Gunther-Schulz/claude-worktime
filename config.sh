@@ -100,6 +100,11 @@
 # user hasn't sent the next prompt within this threshold. All other gaps
 # (tool execution, Claude thinking) are always counted as active work.
 #PAUSE_THRESHOLD=900  # 15 minutes
+#SILENT_WORK_MAX=7200 # {today_claude} and the project's figures: the longest
+                      # silence a finished tool or answer still counts as work.
+                      # Longer ones are mostly a machine asleep or a question
+                      # left open over night. Stored totals keep the value they
+                      # were counted with.
 #CLAUDE_CREDIT=0      # 0 = auto (PAUSE_THRESHOLD / 3, ~5min at default)
                       # How long to assume you'd watch Claude work before
                       # stepping away. Beyond this, time counts toward absence.
