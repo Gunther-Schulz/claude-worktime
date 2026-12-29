@@ -83,6 +83,10 @@ folder() { ok "$1: records in the default folder, said with its name" "$(in_data
 { echo "DATADIR=\"\$(echo $TMP/data)\""; echo 'D="e'; } > "$C"; folder "a folder from a command" 'line 1 (DATADIR)'
 { printf '%s\n' a b c d e f; echo "declare -x -r DATADIR=$TMP/data"; } > "$C"; folder "a folder far down" '2 more'
 { printf '%s\n' '. ./other.sh' 'D="e'; } > "$C"; folder "another file read in" 'line 1'
+{ printf '%s\n' '[ -f /x ] && . /x' 'D="e'; } > "$C"; folder "another file read in behind a condition" 'line 1'
+{ printf '%s\n' 'if [ -f /x ]; then' '  source /x' 'fi' 'D="e'; } > "$C"; folder "another file read in inside an if" 'line 2'
+{ cat "$TMP/head"; printf '%s\n' "_cout='b[\$(echo x >> $mark)]'" 'D="e'; } > "$C"
+ok "a name of the script's own is not taken" "$(hooks; [ -e "$mark" ] && echo RAN)" '000000 6'
 { printf '%s\n' "if [ \"\$HOME\" = x ]; then" "DATADIR=\"$TMP/data\"" 'fi' 'D="e'; } > "$C"
 ok "a folder at a line's start inside an if: counts, but said" "$(in_data) $(check)" "data *FOLDER*recording to $TMP/data"$'\n*'
 { echo "DATADIR=\"\${HOME}/r\" # mine"; echo 'exit 3'; } > "$C"; hooks >/dev/null

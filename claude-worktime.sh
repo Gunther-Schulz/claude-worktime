@@ -331,7 +331,7 @@ COLD_FRESH_SECS=900      # the ❄ token shows in cyan for this long after a
 # a script that dies here records nothing, without a word. A sound file is sourced
 # as it is. If anything in it ends the script, up to where its values are used
 # below, the trap starts the script again, and then only plain settings count: a
-# NAME=value that stands whole at the start of a line. Nothing else of the file is
+# NAME=value in capitals that stands whole at the start of a line. Nothing else of the file is
 # run again, whatever it is; what is not used is named. If that ends the script
 # too (a name bash keeps for itself), nothing of the file is used.
 # _CONFIG_FAULT says what: "line 12 (PAUSE_THRESHOLD), line 14"; "" = no fault.
@@ -347,7 +347,7 @@ _config_lines() {
     # a value: quoted or a bare word, with $NAME and ${NAME} but nothing that could
     # run a command; before it export, readonly or declare, after it a comment
     local _cvar='\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\}'
-    local _cplain="^((export|readonly|declare|typeset)[[:space:]]+(-[rxg]+[[:space:]]+)?)?([A-Za-z_][A-Za-z0-9_]*)=(\"([^\"\\\`\$]|\\\\.|$_cvar)*\"|'[^']*'|([^][:space:]\"'\\\`\$;&|<>(){}[]|$_cvar)*)[[:space:]]*([[:space:]]#.*)?\$"
+    local _cplain="^((export|readonly|declare|typeset)[[:space:]]+(-[rxg]+[[:space:]]+)?)?([A-Z][A-Z0-9_]*)=(\"([^\"\\\`\$]|\\\\.|$_cvar)*\"|'[^']*'|([^][:space:]\"'\\\`\$;&|<>(){}[]|$_cvar)*)[[:space:]]*([[:space:]]#.*)?\$"
     local _cset='(^|[^A-Za-z0-9_${])([A-Z][A-Z0-9_]*)[[:space:]]*='
     while IFS= read -r _cl <&5 || [ -n "$_cl" ]; do
         _cn=$(( _cn + 1 )); _cl="${_cl%$'\r'}"
@@ -362,7 +362,7 @@ _config_lines() {
                 continue
             fi
         fi
-        case "$_cl" in *DATADIR*|'. '*|source\ *) _config_folder=unsure ;; esac
+        case "$_cl" in *DATADIR*|*'. '*|*source\ *) _config_folder=unsure ;; esac
         _cname=""
         if [[ $_cl =~ $_cset ]]; then _cname=" (${BASH_REMATCH[2]})"; fi
         [[ $_cl =~ ^[A-Za-z0-9_]+[[:space:]]*= ]] || _cother=other
