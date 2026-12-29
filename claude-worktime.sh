@@ -2137,17 +2137,19 @@ mode_statusline() {
                         _tok=$(security find-generic-password -s "Claude Code-credentials" -w 2>/dev/null \
                             | jq -r '.claudeAiOauth.accessToken // empty' 2>/dev/null)
                     if [ -n "$_tok" ]; then
-                        _resp=$(curl -sf --max-time 10 "https://api.anthropic.com/api/oauth/usage" \
-                            -H "Authorization: Bearer $_tok" \
+                        # The token goes to curl on standard input (-H @-):
+                        # as an argument every process list would show it.
+                        _resp=$(printf 'Authorization: Bearer %s\n' "$_tok" | curl -sf --max-time 10 "https://api.anthropic.com/api/oauth/usage" \
+                            -H @- \
                             -H "anthropic-beta: oauth-2025-04-20" 2>/dev/null)
                         # TLS-intercepting proxies (claude-code-cache-fix,
                         # corporate MITM) re-sign with a CA that node trusts
                         # via NODE_EXTRA_CA_CERTS but curl does not — retry
                         # once bypassing the proxy before giving up.
                         [ -z "$_resp" ] && [ -n "${HTTPS_PROXY:-${https_proxy:-}}" ] && \
-                            _resp=$(curl -sf --max-time 10 --noproxy '*' \
+                            _resp=$(printf 'Authorization: Bearer %s\n' "$_tok" | curl -sf --max-time 10 --noproxy '*' \
                                 "https://api.anthropic.com/api/oauth/usage" \
-                                -H "Authorization: Bearer $_tok" \
+                                -H @- \
                                 -H "anthropic-beta: oauth-2025-04-20" 2>/dev/null)
                         # Only overwrite the cache with a well-formed response
                         [ -n "$_resp" ] && jq -e '.limits' <<< "$_resp" >/dev/null 2>&1 \
