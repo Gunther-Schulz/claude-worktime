@@ -88,7 +88,7 @@ Everything else (`today` itself, `👤`, `total` and its parts, `--summary`, `--
 | `▂▃▄   ▁▃▅` | Day timeline — one bar per 20 minutes, its height is how much of the 5h limit was used; a gap = nothing happened. Without rate-limit figures: `▪▪··▪▪▪`, ▪ = present, · = away |
 | `08:22` | Start time (first event today) |
 | `17:30` | Time of the last statusline render — how far it lags your actual clock is how stale the session is |
-| `▶ 1h12m` | Presence streak since last break (yellow >1.5h, red >2.5h) |
+| `▶ 1h12m` | Presence streak since last break, also over midnight (yellow >1.5h, red >2.5h) |
 | `⏸ 20m` | Duration of most recent break |
 
 The end time is the **staleness anchor**. A statusline only re-renders when something happens, so an idle CLI freezes the whole line — every duration on screen keeps the value it had at the last event, however long ago that was. `{today_now}` is stamped at render, so comparing it against your actual clock reads off exactly how old everything else is: `17:30` on screen at 19:40 means nothing here has updated in over two hours. This is the same trap the `❄` token fell into (see [cold-cache](#configuration)) — an hours-old rewrite still reading `(7m)`.
