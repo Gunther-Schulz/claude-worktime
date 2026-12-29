@@ -2,7 +2,7 @@
 # The rotation summary WRITER must credit gaps by the settled per-project rule.
 #
 # `f40e104` fixed every READ path: walk the FULL sorted stream and credit each
-# gap to the project of its EARLIER endpoint (`active_by_project`, :404). The
+# gap to the project of its EARLIER endpoint (`split_by_project`). The
 # writer inside `_do_rotate` kept the old shape — `group_by(.p)` then
 # `sort_by(.t) | calc_active` over each per-project SLICE — and a slice treats
 # two events adjacent IN THE SLICE as adjacent in time. The interval between

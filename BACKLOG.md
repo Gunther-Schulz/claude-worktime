@@ -38,12 +38,15 @@ hand for the same reason.
   one runs after it, two extra processes over the whole log. Done when a draw on
   a log with one torn line costs about what it costs on a clean one.
 
-- **A machine asleep, or a permission unanswered, during a tool counts as work**
-  (`{today_claude}`, today, total, week, month): the stretch ends in `tool_end`
-  like a long build's. Missing: a signal that tells them apart (a hook on the
-  permission request and on its answer; a heartbeat that stops with the machine).
-  An interrupted turn still counts on the shared clock (`{today}`, the reports)
-  until the next event, when no other session logged in between.
+- **`{today}`, `{session}` and the streak `▶` still count waiting inside a Claude
+  turn** (`calc_active`, the old shared clock); the project's figures and, since
+  2026-12-29, the reports do not (`stretches`). So `{today}` can be larger than
+  `--today`. Done when the three use `stretches` and a draw is not slower. To
+  decide first: that the figures on the line change for whoever shows them.
+
+- **A machine asleep for under two hours during a tool counts as work**: the
+  stretch ends in `tool_end` like a long build's, and only `SILENT_WORK_MAX`
+  bounds it. Missing: a heartbeat that stops with the machine.
 
 - **READY — `other` in the ledger is a RACED READ of the transcript, not a
   missing cause: every one of four measured events had a real
@@ -553,6 +556,12 @@ is visible from reading the statusline.
   rejected as an unknown flag, never its exit code or output.
 
 ## Departed
+
+- **A permission unanswered during a tool counted as work — CLOSED 2026-12-29.**
+  The line since `3c37600` (hook `PermissionRequest`, `SILENT_WORK_MAX`), the
+  reports since the commit that moved them to `stretches`
+  (`tests/reports-follow-the-line.sh`). What is left of the entry is in Ready:
+  a machine asleep, and `{today}`, `{session}`, `▶`.
 
 - 2026-09-19: **a machine-wide ATTENTION line — SHIPPED `ee5e379`**
   (opus executing desk, peer desk holding judgment; three sonnet

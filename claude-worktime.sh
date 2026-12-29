@@ -8,10 +8,11 @@
 # is pure Linux bash 4.
 #
 # JSONL log: {"t":TS,"p":"/path","b":"branch","s":"session-id","e":"EVENT"}
-# Event types: start, prompt, tool_start, tool_end, response
+# Event types: start, prompt, tool_start, tool_end, response, wait, auto
 #
 # Active time: a gap is idle when the user had the ball (prev event was response/start)
-# and the gap exceeds PAUSE_THRESHOLD. All other gaps are active work time.
+# and the gap exceeds PAUSE_THRESHOLD, when Claude Code waits for an answer (wait), or
+# when a silence is too long to be work (SILENT_WORK_MAX). See "stretches".
 # Presence: prompt-to-prompt spans exceeding threshold = user was away.
 #
 # Known limitation: Claude Code hooks fire ~93% of the time. Missed events don't
@@ -432,15 +433,6 @@ def calc_active($pause):
       elif is_idle($a; $i; $pause) then .
       else . + $gap
       end);
-def calc_split($pause):
-  mark_alone($pause) as $a | reduce range(1; $a|length) as $i (
-    {claude: 0, user: 0};
-    ($a[$i].t - $a[$i-1].t) as $gap
-    | if $gap <= 0 then .
-      elif is_idle($a; $i; $pause) then .
-      elif is_user_turn($a; $i) then .user += $gap
-      else .claude += $gap
-      end);
 
 # --- Per-project active time ------------------------------------------------
 #
@@ -491,11 +483,14 @@ def in_project($root; $fold):
 #
 # This is the ONE implementation of the rule for the all-projects case. The
 # rotation summary WRITER (_do_rotate) needs the split, the statusline and
-# --summary need the totals, and a second walk written for the writer is how the
+# --summary needed the totals, and a second walk written for the writer is how the
 # read and write paths diverged in the first place: `f40e104` fixed every read
 # path while the writer kept a per-project-SLICE calc_active — and a summary
 # record REPLACES the events it summarises, so a reader cannot repair a value
 # that was mis-computed at write time.
+#
+# Since the figures of a project are made of stretches (below), this is only the
+# old way of counting, kept for _resum_stored to recognize what it stored.
 def split_by_project($pause):
   mark_alone($pause) as $a | reduce range(1; $a|length) as $i (
     (reduce $a[] as $e ({}; .[$e.p] = {claude: 0, user: 0}));
@@ -507,10 +502,6 @@ def split_by_project($pause):
       else .[$proj].claude += $gap
       end)
   | map_values(. + {active: (.claude + .user)});
-
-# Totals only: {path: seconds}. Shape kept for its existing callers.
-def active_by_project($pause):
-  split_by_project($pause) | map_values(.active);
 
 # --- The figures of one project ({today_project}, its totals, week, month) ----
 #
@@ -526,17 +517,17 @@ def active_by_project($pause):
 # active: the time in which either was there, overlapping time once. So claude
 #   and user are each at most active, and their sum may be more.
 #
-# The reports and {today} stay on the shared clock (split_by_project), where
-# every stretch goes to one project only.
+# The reports use the same stretches (JQ_REPORT). {today}, {session} and
+# {since_break} stay on the shared clock (calc_active), which counts waiting.
 
-# input: events sorted by time -> [[from, to, "c" or "u", path]]. keep picks the
+# input: events sorted by time -> [[from, to, "c" or "u", path, session]]. keep picks the
 # paths wanted; it is applied here, so that nothing is built for the others.
 def stretches($pause; $silent; keep):
   (mark_alone($pause) as $a
    | [ range(1; $a|length) as $i | $a[$i-1] as $p
        | select(($p.e == "response" or $p.e == "start") and ($p | keep)
                 and $a[$i].t > $p.t and (is_idle($a; $i; $pause) | not))
-       | [$p.t, $a[$i].t, "u", $p.p] ])
+       | [$p.t, $a[$i].t, "u", $p.p, $p.s] ])
   # each event with the one before it of its session, in one pass
   + [ foreach .[] as $q ({last: {}};
         .p = .last[$q.s // ""] | .last[$q.s // ""] = $q; .p as $p
@@ -544,7 +535,7 @@ def stretches($pause; $silent; keep):
                and $q.e != "start" and ($p | keep) and $q.t > $p.t
                and ($q.t - $p.t <= $pause
                     or (($q.e == "tool_end" or $q.e == "response") and $q.t - $p.t <= $silent)))
-      | [$p.t, $q.t, "c", $p.p]) ];
+      | [$p.t, $q.t, "c", $p.p, $p.s]) ];
 # seconds covered by stretches sorted by their start
 def union:
   reduce .[] as $iv ({sum: 0, end: 0};
@@ -563,44 +554,45 @@ def project_figures($pause; $silent; $root; $fold):
 # paths of one repository ($groups: path -> root) are counted one after the
 # other, the root first, each with what it ADDS to those before: their sum is
 # the time of the repository, overlapping time once.
-def split_rule($pause; $silent; $groups):
+def split_rule($pause; $silent; $groups; keep):
   . as $a
-  | (stretches($pause; $silent; true) | group_by(.[3] // "") | map({key: (.[0][3] // ""), value: .}) | from_entries) as $by
-  | [ $a[] | .p // "" ] | unique | group_by($groups[.] // .)[]
+  | (stretches($pause; $silent; keep) | group_by(.[3] // "") | map({key: (.[0][3] // ""), value: .}) | from_entries) as $by
+  | [ $a[] | select(keep) | .p // "" ] | unique | group_by($groups[.] // .)[]
   | ($groups[.[0]] // .[0]) as $root
   | foreach sort_by(. != $root, .)[] as $p
       ({all: [], was: {claude: 0, user: 0, active: 0}};
        .all += ($by[$p] // []) | (.all | figures) as $f
        | .out = {p: $p, claude: ($f.claude - .was.claude), user: ($f.user - .was.user), active: ($f.active - .was.active)}
        | .was = $f;
-       .out);'
+       .out);
+def split_rule($pause; $silent; $groups): split_rule($pause; $silent; $groups; true);'
 
-# Phase breakdown — five categories
-# Pre-computes away spans, then classifies each gap by whether it falls
-# within an away span or not.
-JQ_BREAKDOWN="${JQ_PREDICATES}${JQ_AWAY}"'
+# What a report counts: the stretches of the project's figures, day by day like
+# the stored totals and the week, so that a report over a week is the week on the
+# line. $fp and $fb: patterns for path and branch, "" = all. They pick stretches
+# and not events: what is left out still ends your turn, as it does on the line.
+JQ_REPORT="${JQ_CALC}"'
+def kept: ($fp == "" or ((.p // "") | test($fp))) and ($fb == "" or ((.b // "") | test($fb)));
+def by_day: sort_by(.t) | group_by(.t | strflocaltime("%Y-%m-%d"))[];
+def report_stretches($pause; $silent): [by_day | stretches($pause; $silent; kept)[]];
+def short: split("/") | if length >= 2 then [.[-2], .[-1]] | join("/") else last end;'
+
+# Presence for --breakdown: when you were not there. Pre-computes away spans, then
+# classifies each gap by whether it falls within an away span or not.
+JQ_BREAKDOWN='
 def calc_breakdown($pause; $credit):
   away_spans($pause; $credit) as $away
   | mark_alone($pause) as $a | reduce range(1; $a|length) as $i (
-    {claude: 0, user: 0, away: 0, away_count: 0, away_claude: 0, away_idle: 0, breaks: 0, break_count: 0, downtime: 0, downtime_count: 0};
+    {away: 0, away_count: 0, breaks: 0, break_count: 0, downtime: 0, downtime_count: 0};
     ($a[$i].t - $a[$i-1].t) as $gap
     | if $gap <= 0 then .
-      else
-        ([$away[] | select(.from_t <= $a[$i-1].t and $a[$i].t <= .to_t)] | length > 0) as $in_away
-        | if $in_away and ($a[$i].e == "prompt") then
-            .away += $gap | .away_count += 1
-            | if is_user_turn($a; $i) then .away_idle += $gap else .away_claude += $gap end
-          elif $in_away then
-            .away += $gap
-            | if is_idle($a; $i; $pause) or is_user_turn($a; $i) then .away_idle += $gap else .away_claude += $gap end
-          elif is_idle($a; $i; $pause) and ($a[$i].e == "start") then
-            .downtime += $gap | .downtime_count += 1
-          elif is_idle($a; $i; $pause) then
-            .breaks += $gap | .break_count += 1
-          elif is_user_turn($a; $i) then .user += $gap
-          else .claude += $gap
-          end
-      end);'
+      elif any($away[]; .from_t <= $a[$i-1].t and $a[$i].t <= .to_t) then
+        .away += $gap | if $a[$i].e == "prompt" then .away_count += 1 else . end
+      elif is_idle($a; $i; $pause) and ($a[$i].e == "start") then
+        .downtime += $gap | .downtime_count += 1
+      elif is_idle($a; $i; $pause) then
+        .breaks += $gap | .break_count += 1
+      else . end);'
 
 # --- Color name resolver: "red" → actual ANSI escape bytes ---
 # Variable-setting variant: sets _V instead of printing (avoids subshell)
@@ -1542,13 +1534,6 @@ _entries() {
     [ -n "$session_filter" ] && search_since=1
     mapfile -t files < <(_log_files "$search_since")
     cat "${files[@]}" 2>/dev/null | jq -Rc 'fromjson? // empty' 2>/dev/null | jq -c "$jq_filter" 2>/dev/null || true
-}
-
-_session_entries() {
-    local sid=$1
-    local files
-    mapfile -t files < <(_log_files 1)
-    cat "${files[@]}" 2>/dev/null | jq -Rc 'fromjson? // empty' 2>/dev/null | jq -c --arg s "$sid" 'select((.type // null) == null and .s == $s)' 2>/dev/null || true
 }
 
 _current_session_id() {
@@ -3699,50 +3684,42 @@ mode_statusline() {
 # CLI query modes
 # ============================================================
 
+# The events of a report -> _report JQ [jq options]: runs JQ over them, with the
+# definitions of JQ_REPORT. One session is counted by itself (its events only, like
+# {session}); path and branch pick from the whole, see JQ_REPORT. Nothing comes out
+# where there are no events; an error stays one and is not "no activity".
+_report() { # since, path filter, branch filter, session filter, jq program, jq options...
+    local since=$1 fp=$2 fb=$3 session=$4 prog=$5; shift 5
+    _entries "$since" "" "" "$session" \
+        | jq -s --arg fp "$fp" --arg fb "$fb" --argjson pause "$PAUSE_THRESHOLD" --argjson silent "$SILENT_WORK_MAX" "$@" \
+            "${JQ_REPORT} ${prog}"
+}
+
 mode_session() {
     local raw=$1
     local sid; sid=$(_current_session_id)
     [ -z "$sid" ] && {
         if $raw; then echo '{"active":0,"wall":0,"paused":0,"started":"","project":"","session_id":""}';
         else echo "No session activity recorded"; fi; return; }
-
-    local entries; entries=$(_session_entries "$sid")
-    [ -z "$entries" ] && {
-        if $raw; then echo '{"active":0,"wall":0,"paused":0,"started":"","project":"","session_id":""}';
-        else echo "No session activity recorded"; fi; return; }
-
-    local info
-    info=$(echo "$entries" | jq -s --argjson pause "$PAUSE_THRESHOLD" "
-        ${JQ_CALC}
-        sort_by(.t) | {
-            first: (.[0].t), last: (.[-1].t),
-            project: ([.[] | .p] | last),
-            branch: ([.[] | .b // empty] | if length > 0 then last else \"\" end),
-            session_id: (.[0].s),
-            active: calc_active(\$pause)
-        }
-    ")
-    _output_info "$info" "$raw"
+    mode_range "$raw" 0 "" "" "$sid" "$sid"
 }
 
-mode_range() {
-    local raw=$1 since=$2 filter=$3 branch_filter=$4 session_filter=${5:-}
-    local entries; entries=$(_entries "$since" "$filter" "$branch_filter" "$session_filter")
-
-    if [ -z "$entries" ]; then
-        if $raw; then echo '{"active":0,"wall":0,"paused":0,"started":"","project":""}';
-        else echo "No activity recorded for this filter/range"; fi; return; fi
-
+mode_range() { # ... , id of the one session shown
+    local raw=$1 since=$2 filter=$3 branch_filter=$4 session_filter=${5:-} sid=${6:-}
     local info
-    info=$(echo "$entries" | jq -s --argjson pause "$PAUSE_THRESHOLD" "
-        ${JQ_CALC}
-        sort_by(.t) | {
+    info=$(_report "$since" "$filter" "$branch_filter" "$session_filter" '
+        report_stretches($pause; $silent) as $st
+        | sort_by(.t) | map(select(kept)) | select(length > 0) | {
             first: (.[0].t), last: (.[-1].t),
             project: ([.[] | .p] | last),
-            branch: ([.[] | .b // empty] | if length > 0 then last else \"\" end),
-            active: calc_active(\$pause)
-        }
-    ")
+            branch: ([.[] | .b // empty] | if length > 0 then last else "" end),
+            session_id: $sid,
+            active: ($st | figures.active)
+        }' --arg sid "$sid")
+
+    if [ -z "$info" ]; then
+        if $raw; then echo '{"active":0,"wall":0,"paused":0,"started":"","project":""}';
+        else echo "No activity recorded for this filter/range"; fi; return; fi
     _output_info "$info" "$raw"
 }
 
@@ -3773,23 +3750,25 @@ _output_info() {
 
 mode_breakdown() {
     local raw=$1 since=$2 filter=$3 branch_filter=$4 session_filter=${5:-}
-    local entries; entries=$(_entries "$since" "$filter" "$branch_filter" "$session_filter")
 
-    if [ -z "$entries" ]; then
-        if $raw; then echo '{"claude":0,"user":0,"away":0,"away_count":0,"away_claude":0,"away_idle":0,"breaks":0,"break_count":0,"downtime":0,"downtime_count":0,"active":0}';
-        else echo "No activity recorded"; fi; return; fi
-
+    # Claude, You and Active are the figures of the line; the rest says when you
+    # were not there, so Away can lie over time in which Claude worked.
     local result
     local _credit="${CLAUDE_CREDIT:-0}"
     [ "$_credit" -le 0 ] 2>/dev/null && _credit=$(( PAUSE_THRESHOLD / 3 ))
-    result=$(echo "$entries" | jq -s --argjson pause "$PAUSE_THRESHOLD" --argjson credit "$_credit" "
-        ${JQ_CALC}
-        ${JQ_BREAKDOWN}
-        sort_by(.t) | {
-            breakdown: calc_breakdown(\$pause; \$credit),
-            active: calc_active(\$pause)
-        }
-    ")
+    result=$(_report "$since" "$filter" "$branch_filter" "$session_filter" "${JQ_BREAKDOWN}"'
+        report_stretches($pause; $silent) as $st
+        | sort_by(.t) | map(select(kept)) | select(length > 0)
+        | [away_spans($pause; $credit)[] | [.from_t, .to_t]] as $away
+        | [$st[] | select(.[2] == "c") | [.[0], .[1]]] as $c
+        | (($c | sort | union) + ($away | union) - ($c + $away | sort | union)) as $both
+        | {breakdown: (calc_breakdown($pause; $credit) + ($st | figures)
+             | . + {away_claude: $both, away_idle: (.away - $both)})}
+        | .active = .breakdown.active' --argjson credit "$_credit")
+
+    if [ -z "$result" ]; then
+        if $raw; then echo '{"claude":0,"user":0,"away":0,"away_count":0,"away_claude":0,"away_idle":0,"breaks":0,"break_count":0,"downtime":0,"downtime_count":0,"active":0}';
+        else echo "No activity recorded"; fi; return; fi
 
     local claude_time user_time away away_count breaks break_count downtime downtime_count active
     local bd_parsed
@@ -3808,7 +3787,7 @@ mode_breakdown() {
         printf "  Claude:     %-12s %d%%\n" "$(_fmt $claude_time)" "$pct_claude"
         printf "  You:        %-12s %d%%\n" "$(_fmt $user_time)" "$pct_user"
         echo "  ─────────────────────────"
-        printf "  Active:     %s\n" "$(_fmt $active)"
+        printf "  Active:     %s%s\n" "$(_fmt $active)" "$([ $(( claude_time + user_time - active )) -lt 60 ] || echo "   (Claude and you at the same time: counted once)")"
         if [ "${away:-0}" -gt 0 ]; then
             printf "  Away:       %-12s (%d)\n" "$(_fmt $away)" "$away_count"
         fi
@@ -3823,19 +3802,21 @@ mode_breakdown() {
 
 mode_summary() {
     local raw=$1 since=$2 filter=$3 branch_filter=$4 session_filter=${5:-}
-    local entries; entries=$(_entries "$since" "$filter" "$branch_filter" "$session_filter")
-
-    if [ -z "$entries" ]; then
-        if $raw; then echo '{}'; else echo "No activity recorded"; fi; return; fi
+    # the paths of one repository are counted together, as on the line
+    local groups='{}'
+    [ "${PROJECT_GIT_ANCHOR:-false}" = true ] \
+        && groups=$(_entries "$since" "$filter" "$branch_filter" "$session_filter" | jq -r '.p // empty' | sort -u | _path_groups)
 
     local result
-    result=$(echo "$entries" | jq -s --argjson pause "$PAUSE_THRESHOLD" "
-        ${JQ_CALC}
-        sort_by(.t) | active_by_project(\$pause) | to_entries | map({
-            project: (.key | split(\"/\") | if length >= 2 then [.[-2], .[-1]] | join(\"/\") else last end),
-            active: .value
-        }) | sort_by(-.active)
-    ")
+    result=$(_report "$since" "$filter" "$branch_filter" "$session_filter" '
+        select(any(.[]; kept))
+        | {clock: (report_stretches($pause; $silent) | figures.active),
+           rows: ([by_day | split_rule($pause; $silent; $groups; kept)] | group_by(.p)
+             | map({project: (.[0].p | short), active: (map(.active) | add)}) | sort_by(-.active))}' \
+        --argjson groups "${groups:-null}")
+
+    if [ -z "$result" ]; then
+        if $raw; then echo '{}'; else echo "No activity recorded"; fi; return; fi
 
     if $raw; then
         # `+=`, not `. + {…}`: the key is a TWO-SEGMENT LABEL, so two distinct
@@ -3845,11 +3826,13 @@ mode_summary() {
         # raw paths, the sum reading 958h20m against a true 967h31m.
         # Pre-existing; the non-raw branch below never lost it, since it prints
         # one row per raw path.
-        echo "$result" | jq 'reduce .[] as $x ({}; .[$x.project] += $x.active)'
+        echo "$result" | jq 'reduce .rows[] as $x ({}; .[$x.project] += $x.active)'
     else
-        echo "$result" | jq -r '.[] | "  \(.project)  \(
-            if .active >= 3600 then "\(.active / 3600 | floor)h \((.active % 3600) / 60 | floor)min"
-            else "\(.active / 60 | floor)min" end)"'
+        echo "$result" | jq -r '
+            def hm: if . >= 3600 then "\(. / 3600 | floor)h \((. % 3600) / 60 | floor)min" else "\(. / 60 | floor)min" end;
+            (.rows[] | "  \(.project)  \(.active | hm)"),
+            (if ((.rows | map(.active) | add) - .clock) >= 60
+             then "  (projects side by side each count in full; by the clock \(.clock | hm))" else empty end)'
     fi
 }
 
@@ -3924,35 +3907,35 @@ mode_cost() {
     fi
 }
 
+# One row per session, path and block of work; a new block after a silence longer
+# than PAUSE_THRESHOLD and at midnight.
 mode_csv() {
     local since=$1 filter=$2 branch_filter=$3 session_filter=${4:-}
-    local entries; entries=$(_entries "$since" "$filter" "$branch_filter" "$session_filter")
-
     echo "date,start,end,active_min,wall_min,project,session_id"
-    [ -z "$entries" ] && return
-
-    echo "$entries" | jq -rs --argjson pause "$PAUSE_THRESHOLD" "
-        ${JQ_CALC}
-        sort_by(.t) | . as \$all
-        | reduce range(1; length) as \$i (
-            [[\$all[0]]];
-            if (\$all[\$i].s != .[-1][-1].s) or
-               is_idle(\$all; \$i; \$pause)
-            then . + [[\$all[\$i]]]
-            else .[-1] += [\$all[\$i]] end)
-        | .[] | . as \$s | {
-            start: (\$s[0].t), end_t: (\$s[-1].t), sid: (\$s[0].s),
-            project: ([\$s[].p] | last | split(\"/\") | if length >= 2 then [.[-2], .[-1]] | join(\"/\") else last end),
-            active_min: ((\$s | sort_by(.t) | calc_active(\$pause)) + 30) / 60 | floor
-        }
-        | \"\(.start),\(.end_t),\(.active_min),\(((.end_t - .start + 30) / 60) | floor),\(.project),\(.sid)\"
-    " | while IFS=, read -r start_ts end_ts active_min wall_min project sid; do
-        local d s e
-        d=$(_date_at "$start_ts" "%Y-%m-%d")
-        s=$(_date_at "$start_ts" "%H:%M")
-        e=$(_date_at "$end_ts" "%H:%M")
-        echo "$d,$s,$e,$active_min,$wall_min,$project,$sid"
-    done
+    local rows
+    rows=$(_report "$since" "$filter" "$branch_filter" "$session_filter" '
+        def day: strflocaltime("%Y-%m-%d");
+        def mins: (. + 30) / 60 | floor;
+        report_stretches($pause; $silent) as $st
+        | [ $st | group_by([.[4], .[3]])[] | sort
+            | foreach (.[], null) as $x ({b: null, out: null};
+                .out = null
+                | if .b != null and $x != null and $x[0] - .b.end <= $pause and ($x[0] | day) == .b.day
+                  then .b.end = ([.b.end, $x[1]] | max) | .b.active += $x[1] - $x[0]
+                  else .out = .b
+                       | .b = (if $x == null then null else {day: ($x[0] | day), start: $x[0], end: $x[1],
+                               active: ($x[1] - $x[0]), p: $x[3], s: $x[4]} end)
+                  end;
+                .out // empty) ]
+        | (sort_by(.start)[] | "\(.day),\(.start | strflocaltime("%H:%M")),\(.end | strflocaltime("%H:%M")),\(.active | mins),\(.end - .start | mins),\(.p | short),\(.s)"),
+          "#\((map(.active) | add // 0) - ($st | figures.active) | mins)"' -r)
+    [ -n "$rows" ] || return 0
+    local twice="${rows##*#}"
+    printf '%s\n' "$rows" | sed '$d'
+    # beside the table, not in it: a spreadsheet reads that
+    if [ "$twice" -gt 0 ]; then
+        echo "claude-worktime: sessions side by side each count in full, ${twice} min more than by the clock" >&2
+    fi
 }
 
 mode_gaps() {

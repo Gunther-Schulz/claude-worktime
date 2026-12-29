@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
-# THE PLAUSIBILITY INVARIANT: the sum of every project's active time cannot
-# exceed the log's own first..last wall span. Nobody works 6.6x real time.
+# THE PLAUSIBILITY INVARIANT: all projects together cannot have more active time
+# than all sessions together were open. Nobody works 6.6x real time.
+#
+# Open: the time between a session's events, silences over SILENT_WORK_MAX (2 h)
+# left out, plus one PAUSE_THRESHOLD for your turn after its last event. Until
+# 2026-12-29 the bound was the log's wall span; since projects side by side each
+# count in full in --summary, two busy sessions may rightly exceed that.
 #
 # WHY THIS EXISTS
 # On 2026-08-08 the statusline read `total 2204h44m` for one repo — 251 days of
@@ -17,9 +22,9 @@
 # WHAT THIS DOES NOT DO, stated plainly so nobody reads more into a green run:
 #
 #   * It is a REGRESSION guard on the implementation, not an anomaly detector
-#     in the data. Once every gap is credited to exactly one project (see
-#     active_by_project in claude-worktime.sh) the gaps are disjoint intervals
-#     of the wall span and the invariant holds by construction. What it catches
+#     in the data. Each stretch lies between two events of one session or in
+#     your turn after one, and goes to one project (see stretches in
+#     claude-worktime.sh), so the invariant holds by construction. What it catches
 #     is the day someone reintroduces per-project SLICING, which is exactly how
 #     this defect was born and is not an exotic mistake — the slice idiom reads
 #     entirely natural.
@@ -113,18 +118,20 @@ fi
 summary="$(CLAUDE_WORKTIME_DATA="$REAL_DIR" "$SCRIPT" --summary --raw 2>/dev/null)"
 sum_active="$(printf '%s' "$summary" | jq -r '[.[]] | add // 0' 2>/dev/null)"
 
-# The wall span comes from the same record set --summary reads: with no --since
+# The bound comes from the same record set --summary reads: with no --since
 # the tool reads the live log only (archives join only for since > 0), and it
 # drops typed records. A tolerant read, so one malformed line costs one record
 # rather than the file.
 wall="$(jq -Rc 'fromjson? // empty' "$REAL_LOG" 2>/dev/null \
-        | jq -s '[.[] | select((.type // null) == null) | .t] | if length < 2 then 0 else (max - min) end' 2>/dev/null)"
+        | jq -s '[.[] | select((.type // null) == null) ]
+                 | sort_by(.t) | group_by(.s)
+                 | map(900 + ([range(1; length) as $i | .[$i].t - .[$i-1].t | select(. <= 7200)] | add // 0)) | add // 0' 2>/dev/null)"
 
 case "${sum_active:-}" in ''|*[!0-9]*) sum_active="" ;; esac
 case "${wall:-}" in ''|*[!0-9]*) wall="" ;; esac
 
 if [ -z "$sum_active" ] || [ -z "$wall" ] || [ "$wall" -eq 0 ]; then
-  echo "COULD NOT VERIFY: could not read a project sum and a wall span from"
+  echo "COULD NOT VERIFY: could not read a project sum and an open time from"
   echo "  $REAL_LOG (sum='${sum_active:-}' wall='${wall:-}')"
   echo "  Nothing was compared; this is not a pass."
   exit 2
@@ -137,18 +144,18 @@ nproj="$(printf '%s' "$summary" | jq -r 'length' 2>/dev/null)"
 # followed by a silently truncated 0,00 — which reads exactly like a passing
 # ratio.
 ratio="$(awk -v a="$sum_active" -v w="$wall" 'BEGIN{printf "%.2f", a/w}')"
-printf '  log: %s projects, wall span %s, summed active %s (%sx wall)\n' \
+printf '  log: %s projects, sessions open %s, summed active %s (%sx)\n' \
   "$nproj" "$(fmt "$wall")" "$(fmt "$sum_active")" "$ratio"
 
 if [ "$sum_active" -gt "$wall" ]; then
-  echo "FAIL: the projects together claim more active time than the log spans."
-  echo "      summed active $(fmt "$sum_active") > wall span $(fmt "$wall")"
+  echo "FAIL: the projects together claim more active time than all sessions were open."
+  echo "      summed active $(fmt "$sum_active") > open $(fmt "$wall")"
   echo "      A per-project total is counting time the session spent elsewhere —"
   echo "      the signature of walking a per-project slice instead of the full"
-  echo "      sorted stream. See active_by_project in claude-worktime.sh."
+  echo "      sorted stream. See stretches in claude-worktime.sh."
   fails=$(( fails + 1 ))
 else
-  echo "  ok   summed active time fits inside the log's wall span"
+  echo "  ok   summed active time fits inside the time the sessions were open"
 fi
 
 if [ "$fails" -eq 0 ]; then
