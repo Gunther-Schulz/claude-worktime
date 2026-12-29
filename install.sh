@@ -126,17 +126,31 @@ if $FORCE || ! jq -e '.hooks.SessionStart[]? | select(.hooks[0].command | contai
         .value |= map(select((.hooks[0].command // "") | contains("claude-worktime") | not))
       ) |
       # Append fresh worktime hooks
-      .hooks.SessionStart += [{"hooks": [{"type": "command", "command": ($cw + " log --start"), "timeout": 5}]}] |
-      .hooks.UserPromptSubmit += [{"hooks": [{"type": "command", "command": ($cw + " log --prompt"), "timeout": 2}]}] |
-      .hooks.PreToolUse += [{"hooks": [{"type": "command", "command": ($cw + " log --tool-start"), "timeout": 2}]}] |
-      .hooks.PostToolUse += [{"hooks": [{"type": "command", "command": ($cw + " log --tool-end"), "timeout": 2}]}] |
-      .hooks.Stop += [{"hooks": [{"type": "command", "command": ($cw + " log --response"), "timeout": 2}]}] |
-      .hooks.StopFailure += [{"hooks": [{"type": "command", "command": ($cw + " log --response"), "timeout": 2}]}]
+      .hooks.SessionStart += [{"hooks": [{"type": "command", "command": ($cw + " log --start || true"), "timeout": 5}]}] |
+      .hooks.UserPromptSubmit += [{"hooks": [{"type": "command", "command": ($cw + " log --prompt || true"), "timeout": 2}]}] |
+      .hooks.PreToolUse += [{"hooks": [{"type": "command", "command": ($cw + " log --tool-start || true"), "timeout": 2}]}] |
+      .hooks.PostToolUse += [{"hooks": [{"type": "command", "command": ($cw + " log --tool-end || true"), "timeout": 2}]}] |
+      .hooks.Stop += [{"hooks": [{"type": "command", "command": ($cw + " log --response || true"), "timeout": 2}]}] |
+      .hooks.StopFailure += [{"hooks": [{"type": "command", "command": ($cw + " log --response || true"), "timeout": 2}]}]
     ' "$SETTINGS" > "${SETTINGS}.tmp" && cp "${SETTINGS}.tmp" "$SETTINGS" && rm -f "${SETTINGS}.tmp"
     echo "  Added hooks (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop, StopFailure)"
 else
     echo "  Hooks already exist (use --force to overwrite)"
 fi
+
+# Hooks of an earlier installation lack "|| true": a script that fails to start
+# would block prompts and tool calls. Nothing else in them is changed.
+jq 'if .hooks then .hooks |= with_entries(.value |= map(
+      if .hooks then .hooks |= map(
+        if (.command // "") | (contains("claude-worktime") and contains(" log --") and (endswith("|| true") | not))
+        then .command += " || true" else . end)
+      else . end))
+    else . end' "$SETTINGS" > "${SETTINGS}.tmp"
+if [ "$(jq -S . "$SETTINGS")" != "$(jq -S . "${SETTINGS}.tmp")" ]; then
+    cp "${SETTINGS}.tmp" "$SETTINGS"
+    echo "  Updated the hooks: they can no longer block Claude Code"
+fi
+rm -f "${SETTINGS}.tmp"
 
 # Statusline
 if $ENABLE_STATUSLINE; then

@@ -47,7 +47,7 @@ Recommended next step: enable the **cold guard** — set `CACHE_GUARD_TTL=3600` 
 - Copies the script to `~/.local/bin/claude-worktime`
 - Creates default config at `~/.config/claude-worktime/config.sh` (preserved on reinstall)
 - Copies the cache-bust runbook to `~/.claude/cachebust-runbook.md` (refreshed every install — it is documentation, not your state)
-- Appends event hooks to `~/.claude/settings.json` (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop, StopFailure) — preserves hooks from other tools
+- Appends event hooks to `~/.claude/settings.json` (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop, StopFailure) — preserves hooks from other tools. Each ends in `|| true`, so a fault in the script can never block a prompt or a tool call; running the installer again adds that to the hooks of an earlier installation
 - Verifies dependencies
 
 </details>

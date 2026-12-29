@@ -47,6 +47,12 @@
 #   claude-worktime --sound [on|off|test]   # sound when another session waits for you
 #   claude-worktime --raw                   # JSON output (any mode)
 
+# A hook must end with 0, whatever goes wrong: exit 2 makes Claude Code block the
+# prompt or the tool call. Set before anything else, so that it also covers a
+# syntax error further down (bash reads the script as it goes). The cold guard
+# blocks by what it prints, not by its exit status.
+if [ "${1:-}" = log ]; then trap 'exit 0' EXIT; fi
+
 set -euo pipefail
 # Bash 5.2+ reads an unquoted `&` in a ${var//pattern/replacement} replacement
 # as "the matched text", so the token substitution rendered a value containing
