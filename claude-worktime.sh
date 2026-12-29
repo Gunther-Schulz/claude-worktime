@@ -1621,9 +1621,13 @@ mode_statusline() {
     [ -n "$_proot" ] || _pfold=false
     local _jq_args=(--argjson pause "$PAUSE_THRESHOLD" --argjson credit "$_credit" --argjson since "$today_start" --arg sid "$sid" --argjson now "$now" --argjson slot "${TIMELINE_SLOT:-1800}" --arg tlwork "$_tl_work" --arg tlaway "$_tl_away" --arg proot "$_proot" --argjson pfold "$_pfold")
 
+    # The line is made of events and summaries. The other records (cold, cost,
+    # tokens) are left out before jq sees them: they are many, stay for weeks,
+    # and parsing them was a large part of every draw.
+    _draw_log() { grep -a -v -e '^{"type":"cold"' -e '^{"type":"cost"' -e '^{"type":"tokens"' "$LOGFILE" || true; }
     # Fast path: direct read. Fallback: skip corrupt lines.
-    all_info=$(jq -sr "${_jq_args[@]}" "$_jq_query" "$LOGFILE" 2>/dev/null) \
-        || all_info=$(_safe_log "$LOGFILE" | jq -sr "${_jq_args[@]}" "$_jq_query" 2>/dev/null)
+    all_info=$(_draw_log | jq -sr "${_jq_args[@]}" "$_jq_query" 2>/dev/null) \
+        || all_info=$(_draw_log | jq -Rc 'fromjson? // empty' 2>/dev/null | jq -sr "${_jq_args[@]}" "$_jq_query" 2>/dev/null)
     # If both paths failed, show minimal display
     [ -z "$all_info" ] && { printf '%s' "${COLOR_NORMAL}⏱ --${COLOR_DEFAULT}"; return; }
 
@@ -2744,7 +2748,8 @@ mode_statusline() {
 
             # Compute token and cost totals from log for current 5h window
             # Source of truth: all token entries from all sessions in this window
-            if [ -n "$r5h_reset" ]; then
+            # Only {cost_budget} shows these; without it nothing is added up.
+            if [ -n "$r5h_reset" ] && [[ "$all_formats" == *"{cost_budget}"* ]]; then
                 local window_start=$(( r5h_reset - 18000 ))
                 local token_sums
                 # Reads only current LOGFILE. Rotation preserves token entries from
@@ -3885,7 +3890,10 @@ _do_rotate_copy() {
         read -r bs_reset _ _ < "$budget_state" 2>/dev/null || true
         if [ "${bs_reset:-0}" -gt 0 ]; then
             local ws=$(( bs_reset - 18000 ))
-            [ "$ws" -lt "$token_cutoff" ] && token_cutoff=$ws
+            # only a window that reaches over this cutoff: the state is not
+            # renewed while {cost_budget} is off, and an old one would keep
+            # every token record since then
+            [ "$ws" -lt "$token_cutoff" ] && [ "$ws" -ge $(( ROTATE_CUTOFF - 18000 )) ] && token_cutoff=$ws
         fi
     fi
 
